@@ -29,3 +29,10 @@
 - Regression: shading 30/30, engine 13/13. `tsc --noEmit` clean.
 - Manual: AC1 results modal shows 5 KPIs, monthly chart, month×hour table + legend, sun path with obstruction horizon, most-shaded table (zone table only shown with >1 roof). AC2 report portal is a direct `body` child, chart renders static (animation off) at 680 px; checked via a stubbed `window.print` preview (real dialog not opened: blocks automation). AC3 CSV columns added (code review).
 - Found and fixed: map legend/toolbar (z 500) drew over editor modals (z 70) → modal z 1100 (pre-existing bug).
+
+### F5 Background simulation (2026-12-07)
+- New: `F5 AC1` job == direct run, `F5 AC2` malformed design → `{ error }`, main-thread fallback without Worker, crashed worker re-runs pending jobs locally and isn't retried, out-of-order replies matched by id.
+- Regression: shading 35/35, engine 13/13. `tsc --noEmit` clean.
+- AC3: `next build` exit 0; worker emitted as its own chunk. Only warning is pre-existing (`jose` CompressionStream in Edge middleware).
+- AC4 (browser, 72-module QA design): worker created after the 400 ms debounce, reply after ~1.16 s, PerformanceObserver logged **no long tasks** on the main thread.
+- Note: running `next build` while `next dev` is up corrupts the dev `.next`; stop dev and `rm -rf .next` first.

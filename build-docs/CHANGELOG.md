@@ -20,3 +20,7 @@ _(one entry per feature commit)_
 - Print / Save PDF: report rendered into a body portal with company name, customer, site, system, module, weather, date; `@page shade` A4 with 12 mm margins, scoped via `body:has(> .shade-print)` so quote printing is unchanged.
 - CSV gains TOF/TSRF/shade-free, zone summary and the 12×24 hour table.
 - Editor modals now sit above map overlays.
+
+## F5 analysis-worker (2026-12-07)
+- Annual analysis runs in `src/lib/solar/shading.worker.ts` via `createAnalysisClient()`; falls back to the main thread if workers are unavailable or crash.
+- `runAnalysisJob` (pure, never throws) shared by worker and fallback; CSV export awaits the same path.

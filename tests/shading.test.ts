@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   annualAnalysis,
   autoRowGap,
@@ -19,6 +19,8 @@ import {
   type DesignData,
 } from "@/lib/solar/shading";
 import { horizonPath, lossBin } from "@/components/design/common";
+import { runAnalysisJob } from "@/lib/solar/analysis-job";
+import { createAnalysisClient } from "@/lib/solar/analysis-client";
 
 const CHENNAI = { lat: 13.0827, lng: 80.2707 };
 
@@ -370,5 +372,78 @@ describe("F4 shade report helpers", () => {
     expect(lossBin(19.9).label).toBe("5–20%");
     expect(lossBin(49).label).toBe("20–50%");
     expect(lossBin(100).label).toBe("≥ 50%");
+  });
+});
+
+describe("F5 analysis worker", () => {
+  const design = () => {
+    const d = emptyDesign(CHENNAI);
+    d.zones.push({ ...defaultZone("z1", "Roof", squareRoof(d, 8), CHENNAI.lat), parapetHeight: 0 });
+    return d;
+  };
+
+  it("F5 AC1: the worker job returns the same result as a direct run", () => {
+    const d = design();
+    const res = runAnalysisJob({ id: "7", design: d, opts: {} });
+    expect(res.id).toBe("7");
+    expect("result" in res && res.result).toEqual(annualAnalysis(d));
+  });
+
+  it("F5 AC2: a malformed design returns an error instead of throwing", () => {
+    const res = runAnalysisJob({ id: "x", design: { center: CHENNAI } as unknown as DesignData, opts: {} });
+    expect(res).toMatchObject({ id: "x" });
+    expect("error" in res && typeof res.error).toBe("string");
+  });
+
+  it("F5: without Worker support the client runs on the main thread", async () => {
+    const d = design();
+    const client = createAnalysisClient();
+    await expect(client.analyse(d, {})).resolves.toEqual(annualAnalysis(d));
+    await expect(client.analyse({ center: CHENNAI } as unknown as DesignData, {})).rejects.toThrow();
+  });
+
+  it("F5: a crashed worker's pending jobs are re-run on the main thread", async () => {
+    const posted: unknown[] = [];
+    class CrashingWorker {
+      onmessage: ((e: unknown) => void) | null = null;
+      onerror: ((e: { preventDefault: () => void }) => void) | null = null;
+      terminated = false;
+      postMessage(m: unknown) { posted.push(m); setTimeout(() => this.onerror?.({ preventDefault() {} }), 0); }
+      terminate() { this.terminated = true; }
+    }
+    vi.stubGlobal("Worker", CrashingWorker);
+    try {
+      const d = design();
+      const client = createAnalysisClient();
+      await expect(client.analyse(d, {})).resolves.toEqual(annualAnalysis(d));
+      expect(posted).toHaveLength(1);
+      await client.analyse(d, {}); // broken worker is not retried
+      expect(posted).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("F5: worker replies are matched to their own request", async () => {
+    const d1 = design(), d2 = { ...design(), zones: [] };
+    class EchoWorker {
+      onmessage: ((e: { data: unknown }) => void) | null = null;
+      onerror = null;
+      postMessage(m: { id: string; design: DesignData; opts: object }) {
+        // Answer out of order: the later request first.
+        const reply = () => this.onmessage?.({ data: runAnalysisJob(m) });
+        setTimeout(reply, m.design.zones.length ? 20 : 0);
+      }
+      terminate() {}
+    }
+    vi.stubGlobal("Worker", EchoWorker);
+    try {
+      const client = createAnalysisClient();
+      const [a, b] = await Promise.all([client.analyse(d1, {}), client.analyse(d2, {})]);
+      expect(a.panels.length).toBeGreaterThan(0);
+      expect(b.panels).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

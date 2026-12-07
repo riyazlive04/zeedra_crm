@@ -11,7 +11,7 @@ import {
   Save, Share2, Sun, Trash2, Undo2, X, Zap, Cable, LayoutGrid, HelpCircle, Check, AlertTriangle, Loader2, SquarePlus, Printer,
 } from "lucide-react";
 import {
-  accessColor, annualAnalysis, buildScene, defaultZone, designSummary, instantShading, pointInPolygon, polygonArea, shadowPolygons, siteDate,
+  accessColor, buildScene, defaultZone, designSummary, instantShading, pointInPolygon, polygonArea, shadowPolygons, siteDate,
   LIVE_SHADE_LEGEND, liveShadeColor, liveSummary,
   effectiveZone, type AnalysisResult, type Blocker, type BlockerKind, type DesignData, type FreePanel, type LatLng, type Zone, type ZoneType,
 } from "@/lib/solar/shading";
@@ -19,6 +19,7 @@ import {
   autoString, checkString, dcVoltageDrop, acVoltageDrop, findInverter, findModule, INVERTERS, MODULES, pickCable, stringLimits, suggestInverter,
   type InverterModel, type ModuleModel, type StringDef,
 } from "@/lib/solar/equipment";
+import { createAnalysisClient } from "@/lib/solar/analysis-client";
 import { api } from "@/lib/client";
 import { useToast } from "@/components/toast";
 import { panelId, wiringOrder, fmtLen, fmtArea, STRING_COLORS, uid, MONTHS, LOSS_BINS, lossBin, type Selection, type Tool } from "./common";
@@ -180,23 +181,28 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
   }, [design.center.lat.toFixed(2), design.center.lng.toFixed(2)]);
 
   // ── Annual analysis (heatmap) — deferred so the UI can paint the spinner first
-  const runAnalysis = useCallback(() => {
+  // Runs in a Web Worker; the result is tagged with the geometry it was computed for, so a run that
+  // finishes after the design changed is shown as stale and replaced, never as current.
+  const analysisClient = useMemo(() => createAnalysisClient(), []);
+  useEffect(() => () => analysisClient.dispose(), [analysisClient]);
+  const runAnalysis = useCallback(async (): Promise<AnalysisResult | null> => {
+    const key = geomKey;
     setAnalysing(true);
-    setTimeout(() => {
-      try {
-        const result = annualAnalysis(design, scene, { monthlyGhi: climate?.ghiMonthly, monthlyClearness: climate?.clearness });
-        setAnalysis({ key: geomKey, result });
-      } catch (e) {
-        setFailedKey(geomKey);
-        toast.error(`Shading analysis failed: ${(e as Error).message}`);
-      } finally {
-        setAnalysing(false);
-      }
-    }, 30);
-  }, [design, scene, climate, geomKey, toast]);
+    try {
+      const result = await analysisClient.analyse(design, { monthlyGhi: climate?.ghiMonthly, monthlyClearness: climate?.clearness });
+      setAnalysis({ key, result });
+      return result;
+    } catch (e) {
+      setFailedKey(key);
+      toast.error(`Shading analysis failed: ${(e as Error).message}`);
+      return null;
+    } finally {
+      setAnalysing(false);
+    }
+  }, [analysisClient, design, climate, geomKey, toast]);
   useEffect(() => {
     if (!heatmap || fresh || analysing || failedKey === geomKey || !scene.panels.length) return;
-    const t = setTimeout(runAnalysis, 400);
+    const t = setTimeout(() => void runAnalysis(), 400);
     return () => clearTimeout(t);
   }, [heatmap, fresh, analysing, failedKey, geomKey, runAnalysis, scene.panels.length]);
 
@@ -549,9 +555,10 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
     ["Weather", climate?.source ?? "Default clearness 0.75"],
     ["Date", new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })],
   ];
-  const downloadReport = () => {
-    const r = fresh ?? annualAnalysis(design, scene, { monthlyGhi: climate?.ghiMonthly, monthlyClearness: climate?.clearness });
-    if (!fresh) setAnalysis({ key: geomKey, result: r });
+  const downloadReport = async () => {
+    if (analysing) { toast.error("Shading analysis is still running. Try again in a moment."); return; }
+    const r = fresh ?? (await runAnalysis());
+    if (!r) return;
     const rows: (string | number)[][] = [
       ["Design", name],
       ["Customer", init.lead?.name ?? ""],

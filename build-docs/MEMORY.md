@@ -14,6 +14,8 @@
 
 - Charts follow the dataviz rule "one axis": monthly loss % lives in the hour table, not a second y-axis.
 
+- Never run `next build` while `next dev` is running (shared `.next`).
+
 ## Open questions
 - Should TSRF be persisted on Design for the designs list / proposals? (Needs a migration; deferred.)
 

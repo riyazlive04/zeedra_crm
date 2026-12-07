@@ -1,6 +1,6 @@
 # PLAN: Professional shading design
 
-Status: **approved** (2026-12-07), building F1→F5 in order
+Status: **done** (2026-12-07): F1–F5 built, tested and committed
 
 ## Goal and scope
 Make the roof-design shading tools clear to a sales engineer and credible to a customer and financier: readable live shadows, correct shadow outlines, industry-standard metrics (TSRF/TOF), and a printable shade report. Users: installer sales/design staff, plus customers who see the shared report.
