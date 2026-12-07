@@ -6,6 +6,7 @@ import {
   convexHull,
   defaultZone,
   emptyDesign,
+  HORIZON_STEP,
   instantShading,
   LIVE_SHADE_LEGEND,
   liveShadeColor,
@@ -274,5 +275,74 @@ describe("F2 shading modes", () => {
     expect(LIVE_SHADE_LEGEND).toHaveLength(4);
     expect(new Set(LIVE_SHADE_LEGEND.map((l) => l.color)).size).toBe(4);
     [0, 1, 2, 3].forEach((k) => expect(liveShadeColor({ shadedArea: k / 3, electricalLoss: k / 3 })).toBe(LIVE_SHADE_LEGEND[k].color));
+  });
+});
+
+describe("F3 shade metrics", () => {
+  const openRoof = (over: Partial<ReturnType<typeof defaultZone>> = {}) => {
+    const d = emptyDesign(CHENNAI);
+    d.zones.push({ ...defaultZone("z1", "Roof", squareRoof(d, 12), CHENNAI.lat), parapetHeight: 0, ...over });
+    return d;
+  };
+  const withTower = () => {
+    const d = openRoof();
+    const proj = makeProjection(d.center);
+    d.blockers.push({ id: "t", name: "Tower", kind: "rect", points: [{ x: 7, y: -9 }, { x: 10, y: -9 }, { x: 10, y: -6 }, { x: 7, y: -6 }].map(proj.toLatLng), height: 12, base: 6 });
+    return d;
+  };
+  const open = annualAnalysis(openRoof({ tilt: 13, azimuth: 180, alignToRoof: false }));
+  const tower = annualAnalysis(withTower());
+
+  it("F3 AC1: module at tilt = latitude facing the equator has TOF ≈ 1 and TSRF ≈ access", () => {
+    expect(open.tof).toBeGreaterThan(0.97);
+    expect(open.tof).toBeLessThan(1.01);
+    expect(open.tsrf).toBeCloseTo(open.tof * (1 - open.shadingLossPct / 100), 6);
+  });
+
+  it("F3 AC2: a north-facing 30° module has a much lower TOF", () => {
+    const r = annualAnalysis(openRoof({ tilt: 30, azimuth: 0, alignToRoof: false }));
+    expect(r.tof).toBeLessThan(0.85);
+  });
+
+  it("F3 AC3: TSRF = TOF × solar access for every module", () => {
+    for (const p of tower.panels) expect(p.tsrf).toBeCloseTo(p.tof * p.solarAccess, 9);
+  });
+
+  it("F3 AC4: a south-east tower shows on the horizon in the SE and shades mornings more", () => {
+    const peak = tower.horizon.indexOf(Math.max(...tower.horizon)) * HORIZON_STEP;
+    expect(peak).toBeGreaterThanOrEqual(90);
+    expect(peak).toBeLessThanOrEqual(180);
+    const avg = (hrs: number[]) => hrs.reduce((a, h) => a + tower.hourlyLossPct.reduce((b, row) => b + (row[h] ?? 0), 0), 0);
+    expect(avg([7, 8, 9, 10])).toBeGreaterThan(avg([14, 15, 16, 17]));
+    expect(tower.hourlyLossPct).toHaveLength(12);
+    tower.hourlyLossPct.forEach((row) => {
+      expect(row).toHaveLength(24);
+      expect(row[0]).toBeNull(); // midnight
+    });
+  });
+
+  it("F3 AC5: open roof is shade-free 9am–3pm; the tower breaks that", () => {
+    expect(annualAnalysis(openRoof()).shadeFree9to3Pct).toBe(100);
+    expect(tower.shadeFree9to3Pct).toBeLessThan(100);
+    expect(tower.panels.some((p) => !p.shadeFree9to3)).toBe(true);
+  });
+
+  it("F3 AC6: zone energies add up; an empty design returns no NaN", () => {
+    const sum = tower.zones.reduce((a, z) => a + z.annualKwh, 0);
+    expect(Math.abs(sum - tower.annualKwh) / tower.annualKwh).toBeLessThan(0.001);
+    expect(tower.zones).toHaveLength(1);
+    const empty = annualAnalysis(emptyDesign(CHENNAI));
+    expect(empty.zones).toEqual([]);
+    expect(empty.panels).toEqual([]);
+    for (const v of [empty.tof, empty.tsrf, empty.shadeFree9to3Pct, empty.shadingLossPct, ...empty.horizon]) expect(Number.isNaN(v)).toBe(false);
+  });
+
+  it("F3: southern-hemisphere reference plane faces north", () => {
+    const SYD = { lat: -33.87, lng: 151.21 };
+    const d = emptyDesign(SYD);
+    const proj = makeProjection(d.center);
+    d.zones.push({ ...defaultZone("z1", "Roof", [{ x: -6, y: -6 }, { x: 6, y: -6 }, { x: 6, y: 6 }, { x: -6, y: 6 }].map(proj.toLatLng), SYD.lat), parapetHeight: 0, tilt: 34, azimuth: 0, alignToRoof: false });
+    const r = annualAnalysis(d);
+    expect(r.tof).toBeGreaterThan(0.97);
   });
 });

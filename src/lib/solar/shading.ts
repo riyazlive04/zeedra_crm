@@ -793,17 +793,25 @@ function add3(a: Vec3, b: Vec3, k: number): Vec3 {
   return { x: a.x + b.x * k, y: a.y + b.y * k, z: a.z + b.z * k };
 }
 
-/** Isotropic sky view factor for a module, reduced by the horizon its surroundings create. */
-function skyViewFactor(p: PanelGeom, obs: Obstruction[]): number {
+/** Azimuth step (degrees) of the horizon scan; the profile has 360 / HORIZON_STEP entries starting at north. */
+export const HORIZON_STEP = 15;
+
+/**
+ * Isotropic sky view factor for a module, reduced by the horizon its surroundings create.
+ * Also returns that horizon: the highest blocked elevation in each azimuth bin.
+ */
+function skyViewFactor(p: PanelGeom, obs: Obstruction[]): { svf: number; horizon: number[] } {
   const P: Vec3 = { x: p.center.x, y: p.center.y, z: (p.O.z + p.zTop) / 2 + 0.02 };
   const elevs = [3, 8, 14, 20, 28, 36, 46, 58, 72];
   let sum = 0, wsum = 0;
-  for (let a = 0; a < 360; a += 15) {
+  const profile: number[] = [];
+  for (let a = 0; a < 360; a += HORIZON_STEP) {
     let horizon = 0;
     for (const e of elevs) {
       if (rayBlocked(P, sunVector({ azimuth: a, elevation: e }), obs, p)) horizon = e;
       else if (e > horizon + 10) break;
     }
+    profile.push(horizon);
     // Weight each direction by how much of it the tilted module actually sees.
     const look = sunVector({ azimuth: a, elevation: 30 });
     const w = Math.max(0.05, 1 + dot3(look, p.N));
@@ -811,7 +819,7 @@ function skyViewFactor(p: PanelGeom, obs: Obstruction[]): number {
     wsum += w;
   }
   const tiltFactor = (1 + p.N.z) / 2;
-  return tiltFactor * (sum / wsum);
+  return { svf: tiltFactor * (sum / wsum), horizon: profile };
 }
 
 // ─── Annual analysis ───────────────────────────────────────────────────
@@ -828,6 +836,21 @@ export interface PanelResult {
   geometricAccess: number;
   skyView: number;
   annualKwh: number;
+  /** Tilt & Orientation Factor: unshaded irradiation vs a plane at tilt = |latitude| facing the equator. */
+  tof: number;
+  /** Total Solar Resource Fraction = TOF × solar access. */
+  tsrf: number;
+  /** No beam shading between 09:00 and 15:00 local time on any simulated day. */
+  shadeFree9to3: boolean;
+}
+
+export interface ZoneResult {
+  zoneId: string;
+  panelCount: number;
+  solarAccess: number;
+  tof: number;
+  tsrf: number;
+  annualKwh: number;
 }
 
 export interface AnalysisResult {
@@ -842,6 +865,17 @@ export interface AnalysisResult {
   /** Annual kWh per kWp. */
   specificYield: number;
   systemKw: number;
+  /** System-wide TOF and TSRF (module-averaged). */
+  tof: number;
+  tsrf: number;
+  /** Per roof zone, zones with at least one active module. */
+  zones: ZoneResult[];
+  /** Shading loss % by month (rows) and local clock hour (24 columns); null while the sun is down. */
+  hourlyLossPct: (number | null)[][];
+  /** Obstruction horizon seen from the array (worst module), degrees, every HORIZON_STEP° from north. */
+  horizon: number[];
+  /** % of modules with no beam shading 09:00–15:00 local on every simulated day. */
+  shadeFree9to3Pct: number;
 }
 
 export interface AnalysisOptions {
@@ -862,9 +896,18 @@ export function annualAnalysis(design: DesignData, scene: Scene = buildScene(des
   const kwOf = (p: PanelGeom) => p.watt / 1000;
   const pr = design.performanceRatio || 0.8;
   const samples = active.map((p) => panelSamples(p, 5, 1));
-  const svf = active.map((p) => skyViewFactor(p, scene.obstructions));
+  const sky = active.map((p) => skyViewFactor(p, scene.obstructions));
+  const svf = sky.map((k) => k.svf);
+  const horizon = Array.from({ length: 360 / HORIZON_STEP }, (_, a) => Math.max(0, ...sky.map((k) => k.horizon[a])));
   const unsh = active.map(() => 0), geo = active.map(() => 0), elec = active.map(() => 0);
+  const shadeFree = active.map(() => true);
   const mUnsh = Array(12).fill(0), mElec = Array(12).fill(0), mKwh = Array(12).fill(0);
+  const hU = Array.from({ length: 12 }, () => Array(24).fill(0)), hE = Array.from({ length: 12 }, () => Array(24).fill(0));
+  // Reference plane for TOF: tilt = |latitude|, facing the equator.
+  const refTilt = Math.abs(lat) * D2R, refAz = (lat >= 0 ? 180 : 0) * D2R;
+  const refN: Vec3 = { x: Math.sin(refTilt) * Math.sin(refAz), y: Math.sin(refTilt) * Math.cos(refAz), z: Math.cos(refTilt) };
+  let refTotal = 0;
+  const tz = tzOffsetFor(lng);
   const noonUtc = 12 - lng / 15;
   const hours: number[] = [];
   for (let h = noonUtc - 8; h <= noonUtc + 8; h += step / 60) hours.push(h);
@@ -897,11 +940,15 @@ export function annualAnalysis(design: DesignData, scene: Scene = buildScene(des
       beamScale = bH ? (ghi * (1 - kd)) / (bH * toDay) : 0;
       diffScale = dH ? (ghi * kd) / (dH * toDay) : 0;
     }
-    for (const sun of suns) {
-      if (sun.elevation < 2) continue;
+    suns.forEach((sun, t) => {
+      if (sun.elevation < 2) return;
       const s = sunVector(sun);
       const cs = clearSky(sun.elevation);
       const dni = cs.dni * beamScale, dhi = cs.dhi * diffScale;
+      const local = (((hours[t] + tz) % 24) + 24) % 24;
+      const hr = Math.floor(local);
+      const midday = local >= 9 && local <= 15;
+      refTotal += (dni * Math.max(0, dot3(s, refN)) + (dhi * (1 + refN.z)) / 2) * dayW;
       active.forEach((p, i) => {
         const cosI = Math.max(0, dot3(s, p.N));
         const beam = dni * cosI;
@@ -911,6 +958,7 @@ export function annualAnalysis(design: DesignData, scene: Scene = buildScene(des
         let g = u, e = u;
         if (beam > 0) {
           const sh = shadeOne(samples[i], s, scene.obstructions, p);
+          if (midday && sh.shadedArea > 0) shadeFree[i] = false;
           g = (beam * (1 - sh.shadedArea) + diffShaded) * dayW;
           e = (beam * (1 - sh.electricalLoss) + diffShaded) * dayW;
         } else {
@@ -918,10 +966,12 @@ export function annualAnalysis(design: DesignData, scene: Scene = buildScene(des
         }
         unsh[i] += u; geo[i] += g; elec[i] += e;
         mUnsh[m] += u; mElec[m] += e;
+        hU[m][hr] += u; hE[m][hr] += e;
         mKwh[m] += e * kwOf(p) * pr;
       });
-    }
+    });
   }
+  const tofOf = (u: number, n = 1) => (n === 0 ? 0 : refTotal ? u / (n * refTotal) : 1);
   const panels: PanelResult[] = active.map((p, i) => ({
     index: p.index,
     key: p.key,
@@ -930,7 +980,20 @@ export function annualAnalysis(design: DesignData, scene: Scene = buildScene(des
     geometricAccess: unsh[i] ? geo[i] / unsh[i] : 1,
     skyView: svf[i],
     annualKwh: elec[i] * kwOf(p) * pr,
+    tof: tofOf(unsh[i]),
+    tsrf: tofOf(unsh[i]) * (unsh[i] ? elec[i] / unsh[i] : 1),
+    shadeFree9to3: shadeFree[i],
   }));
+  const zones: ZoneResult[] = [];
+  for (const zoneId of [...new Set(active.map((p) => p.zoneId))]) {
+    const idx = active.flatMap((p, i) => (p.zoneId === zoneId ? [i] : []));
+    const zu = idx.reduce((a, i) => a + unsh[i], 0), ze = idx.reduce((a, i) => a + elec[i], 0);
+    zones.push({
+      zoneId, panelCount: idx.length,
+      solarAccess: zu ? ze / zu : 1, tof: tofOf(zu, idx.length), tsrf: tofOf(ze, idx.length),
+      annualKwh: idx.reduce((a, i) => a + panels[i].annualKwh, 0),
+    });
+  }
   const tU = unsh.reduce((a, b) => a + b, 0), tE = elec.reduce((a, b) => a + b, 0), tG = geo.reduce((a, b) => a + b, 0);
   const annualKwh = mKwh.reduce((a, b) => a + b, 0);
   const systemKw = active.reduce((a, p) => a + kwOf(p), 0);
@@ -943,6 +1006,12 @@ export function annualAnalysis(design: DesignData, scene: Scene = buildScene(des
     annualKwh,
     specificYield: systemKw ? annualKwh / systemKw : 0,
     systemKw,
+    tof: tofOf(tU, active.length),
+    tsrf: tofOf(tE, active.length),
+    zones,
+    hourlyLossPct: hU.map((row, m) => row.map((u, h) => (u ? (1 - hE[m][h] / u) * 100 : null))),
+    horizon,
+    shadeFree9to3Pct: active.length ? (shadeFree.filter(Boolean).length / active.length) * 100 : 0,
   };
 }
 

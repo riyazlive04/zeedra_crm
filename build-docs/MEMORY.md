@@ -6,6 +6,7 @@
 - No DB schema changes for shading metrics; only `shadingLossPct` and `annualKwh` are persisted on Design. (Plan approved as-is 2026-12-07: TSRF not persisted, report via browser print without map image.)
 
 ## Constraints and conventions
+- TOF reference plane = tilt |latitude|, facing the equator (not a searched optimum); TSRF = TOF × solar access. Shade-free 9–3 is checked on the 12 simulated mid-month days. Horizon profile = worst module per 15° azimuth bin.
 - India time: `tzOffsetFor` returns +5.5 for lng 68–98; all clock-hour features use `siteDate`/`tzOffsetFor`.
 - "Shade-free window" = 09:00–15:00 local, matching the auto row-gap rule.
 - Tests: vitest, `tests/*.test.ts`. Shading tests in `tests/shading.test.ts`.
