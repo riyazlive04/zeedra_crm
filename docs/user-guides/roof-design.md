@@ -109,11 +109,20 @@ Anything taller than the panels can shade them. Add each one so the shading resu
 
 ## Check shading
 
-**Live shadows:** press the sun button at the top (next to **Shading**). Drag the **Date** and **Time** sliders, or press play, to watch the shadows move across the roof. **JUNE 21** and **DEC 21** jump to the longest and shortest days.
+The **Shading** switch at the top has three settings: **Off**, **Live sun** and **Annual**. Only one is on at a time.
+
+**Live sun:** drag the **Date** and **Time** sliders, or press play, to watch the shadows move across the roof. **JUNE 21** and **DEC 21** jump to the longest and shortest days. Each panel is coloured by how much of it is in shadow at that moment:
+
+- **Blue:** in full sun
+- **Amber:** one of its three cell groups is shaded
+- **Red:** two of its three cell groups are shaded
+- **Dark grey:** fully shaded, or the sun is behind the panel
+
+One shaded cell switches off its whole cell group, so a small shadow can cost a third of a panel's output. Hover a panel to see how much of its area is in shadow.
 
 ![Sun path and live shadows](screenshots/roof-design/11-sun-path.jpg)
 
-**Yearly heatmap:** press the grid button next to it. Each panel is coloured by how much sunlight it gets over a whole year:
+**Annual:** each panel is coloured by how much sunlight it gets over a whole year. Hover a panel for its exact figure and yearly energy:
 
 - **Green:** 95% or more, no real shading
 - **Yellow and orange:** some shading
@@ -121,7 +130,7 @@ Anything taller than the panels can shade them. Add each one so the shading resu
 
 ![Annual shading heatmap](screenshots/roof-design/12-heatmap.jpg)
 
-Press the green box at the bottom left for the full results: shading loss, yearly energy, and generation month by month. The calculation uses the local weather for the site, and it counts the way one shaded cell can switch off part of a panel, so it's stricter than tools that only measure shaded area.
+Press **Results** at the top, or the green box at the bottom left, for the full results: shading loss, yearly energy, and generation month by month. The calculation uses the local weather for the site, and it counts the way one shaded cell can switch off part of a panel, so it's stricter than tools that only measure shaded area.
 
 ![Shading results](screenshots/roof-design/13-results.jpg)
 

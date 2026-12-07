@@ -20,6 +20,8 @@ export interface Map2DProps {
   tool: Tool;
   selection: Selection;
   panelColors: (string | null)[];
+  /** Hover text per module (e.g. its shading result). */
+  panelTips?: (string | null)[];
   shadows: LatLng[][];
   labelSize: "s" | "m" | "l";
   tileSource: TileSource;
@@ -420,7 +422,7 @@ export default function Map2D(props: Map2DProps & { onBoundsGetter?: (get: () =>
               contextmenu: ctx("panel", pid),
             }}
           >
-            {p.clash && <Tooltip sticky>{p.clash}: drag it to a free spot</Tooltip>}
+            {p.clash ? <Tooltip sticky>{p.clash}: drag it to a free spot</Tooltip> : props.panelTips?.[i] && <Tooltip sticky>{props.panelTips[i]}</Tooltip>}
           </Polygon>
         );
       })}

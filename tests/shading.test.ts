@@ -7,6 +7,9 @@ import {
   defaultZone,
   emptyDesign,
   instantShading,
+  LIVE_SHADE_LEGEND,
+  liveShadeColor,
+  liveSummary,
   makeProjection,
   pointInPolygon,
   shadowPolygons,
@@ -234,5 +237,42 @@ describe("F1 shadow outlines", () => {
 
   it("F1: no shadows with the sun at the horizon", () => {
     expect(shadowPolygons(sceneWith([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], 5), { azimuth: 90, elevation: 0.5 })).toEqual([]);
+  });
+});
+
+describe("F2 shading modes", () => {
+  const roofDesign = () => {
+    const d = emptyDesign(CHENNAI);
+    d.zones.push({ ...defaultZone("z1", "Roof", squareRoof(d, 12), CHENNAI.lat), parapetHeight: 0 });
+    return d;
+  };
+
+  it("F2 AC3: at night the summary says the sun is down, not 100% loss", () => {
+    const scene = buildScene(roofDesign());
+    const s = liveSummary(instantShading(scene, siteDate(2025, 5, 21, 21, CHENNAI.lng), CHENNAI.lat, CHENNAI.lng));
+    expect(s.night).toBe(true);
+    expect(s.lossPct).toBe(0);
+    expect(s.shaded).toBe(0);
+    expect(s.total).toBeGreaterThan(0);
+  });
+
+  it("F2: an open roof at noon has no shaded modules", () => {
+    const scene = buildScene(roofDesign());
+    const s = liveSummary(instantShading(scene, siteDate(2025, 2, 21, 12, CHENNAI.lng), CHENNAI.lat, CHENNAI.lng));
+    expect(s).toEqual({ night: false, shaded: 0, total: s.total, lossPct: 0 });
+  });
+
+  it("F2: summary averages loss over active modules and ignores removed ones", () => {
+    const sun = { azimuth: 180, elevation: 50 };
+    const s = liveSummary({ sun, panels: [{ shadedArea: 0.2, electricalLoss: 1 / 3 }, { shadedArea: 0, electricalLoss: 0 }, null] });
+    expect(s.total).toBe(2);
+    expect(s.shaded).toBe(1);
+    expect(s.lossPct).toBeCloseTo(100 / 6, 6);
+  });
+
+  it("F2 AC2: each count of shaded cell groups has its own legend colour", () => {
+    expect(LIVE_SHADE_LEGEND).toHaveLength(4);
+    expect(new Set(LIVE_SHADE_LEGEND.map((l) => l.color)).size).toBe(4);
+    [0, 1, 2, 3].forEach((k) => expect(liveShadeColor({ shadedArea: k / 3, electricalLoss: k / 3 })).toBe(LIVE_SHADE_LEGEND[k].color));
   });
 });

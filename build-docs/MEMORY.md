@@ -15,4 +15,5 @@
 - Should TSRF be persisted on Design for the designs list / proposals? (Needs a migration; deferred.)
 
 ## Known issues
+- 2026-12-07: `git push` to riyazlive04/zeedra_crm fails with 403 for user Jesheeba; feature commits stay local until access is granted.
 - Shadows on the 2D map are projected onto every zone-height plane and are not clipped to roof outlines.

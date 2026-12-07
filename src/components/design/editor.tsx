@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   accessColor, annualAnalysis, buildScene, defaultZone, designSummary, instantShading, pointInPolygon, polygonArea, shadowPolygons, siteDate,
+  LIVE_SHADE_LEGEND, liveShadeColor, liveSummary,
   effectiveZone, type AnalysisResult, type Blocker, type BlockerKind, type DesignData, type FreePanel, type LatLng, type Zone, type ZoneType,
 } from "@/lib/solar/shading";
 import {
@@ -98,11 +99,13 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
   const [tab, setTab] = useState<"zones" | "layout" | "blockers">("zones");
   const [layoutSub, setLayoutSub] = useState<"inverter" | "wire">("inverter");
   const [view, setView] = useState<"2d" | "3d">("2d");
-  const [sunOpen, setSunOpen] = useState(false);
-  const [heatmap, setHeatmap] = useState(false);
+  // One shading view at a time: live shadows for a chosen moment, or the annual heatmap.
+  const [shadeMode, setShadeMode] = useState<"off" | "live" | "annual">("off");
+  const sunOpen = shadeMode === "live", heatmap = shadeMode === "annual";
   const [when, setWhen] = useState<When>(() => ({ month: new Date().getMonth(), day: new Date().getDate(), hour: 12 }));
   const [analysis, setAnalysis] = useState<{ key: string; result: AnalysisResult } | null>(null);
   const [analysing, setAnalysing] = useState(false);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
   const [climate, setClimate] = useState<Climate>(null);
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
   const [tileSource, setTileSource] = useState<TileSource>("esri");
@@ -173,16 +176,19 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
       try {
         const result = annualAnalysis(design, scene, { monthlyGhi: climate?.ghiMonthly, monthlyClearness: climate?.clearness });
         setAnalysis({ key: geomKey, result });
+      } catch (e) {
+        setFailedKey(geomKey);
+        toast.error(`Shading analysis failed: ${(e as Error).message}`);
       } finally {
         setAnalysing(false);
       }
     }, 30);
-  }, [design, scene, climate, geomKey]);
+  }, [design, scene, climate, geomKey, toast]);
   useEffect(() => {
-    if (!heatmap || fresh || analysing || !scene.panels.length) return;
+    if (!heatmap || fresh || analysing || failedKey === geomKey || !scene.panels.length) return;
     const t = setTimeout(runAnalysis, 400);
     return () => clearTimeout(t);
-  }, [heatmap, fresh, analysing, runAnalysis, scene.panels.length]);
+  }, [heatmap, fresh, analysing, failedKey, geomKey, runAnalysis, scene.panels.length]);
 
   // ── Live shading
   const instant = useMemo(() => {
@@ -195,16 +201,26 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
     return heights.flatMap((h) => shadowPolygons(scene, instant.sun, h).map((poly) => poly.map(scene.proj.toLatLng)));
   }, [sunOpen, instant, scene, design.zones, view]);
 
-  const panelColors = useMemo(() => {
-    if (heatmap && fresh) {
-      const byIndex = new Map(fresh.panels.map((p) => [p.index, p.solarAccess]));
-      return scene.panels.map((p) => (byIndex.has(p.index) ? accessColor(byIndex.get(p.index)!) : null));
+  const live = useMemo(() => (instant ? liveSummary(instant) : null), [instant]);
+  // While a new annual run is in progress, keep showing the last result (matched by module id, not index).
+  const shown = heatmap ? analysis?.result ?? null : null;
+  const { panelColors, panelTips } = useMemo(() => {
+    if (shown) {
+      const byId = new Map(shown.panels.map((r) => [`${r.zoneId}|${r.key}`, r]));
+      const rs = scene.panels.map((p) => (p.removed ? undefined : byId.get(panelId(p))));
+      return {
+        panelColors: rs.map((r) => (r ? accessColor(r.solarAccess) : null)),
+        panelTips: rs.map((r) => (r ? `${r.key} · ${(r.solarAccess * 100).toFixed(1)}% solar access · ${Math.round(r.annualKwh).toLocaleString("en-IN")} kWh/yr` : null)),
+      };
     }
-    if (sunOpen && instant) {
-      return instant.panels.map((s) => (!s ? null : s.electricalLoss === 0 ? "#1d4ed8" : s.electricalLoss < 0.34 ? "#7c3aed" : s.electricalLoss < 0.67 ? "#9f1239" : "#334155"));
+    if (sunOpen && instant && live && !live.night) {
+      return {
+        panelColors: instant.panels.map((s) => (s ? liveShadeColor(s) : null)),
+        panelTips: instant.panels.map((s, i) => (s ? `${scene.panels[i].key} · ${s.shadedArea > 0 ? `${Math.round(s.shadedArea * 100)}% of area in shadow` : "in full sun"}` : null)),
+      };
     }
-    return scene.panels.map(() => null);
-  }, [heatmap, fresh, sunOpen, instant, scene]);
+    return { panelColors: scene.panels.map(() => null), panelTips: undefined };
+  }, [shown, sunOpen, instant, live, scene]);
 
   // ── Autosave
   const saveNow = useCallback(async () => {
@@ -581,10 +597,25 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
         <input value={name} onChange={(e) => { setName(e.target.value); setSaveState("dirty"); }} disabled={!canEdit} className="min-w-0 max-w-[260px] rounded px-1 text-base font-semibold text-teal-700 hover:bg-slate-50 focus:bg-slate-50 focus:outline-none" />
         {init.lead && <span className="hidden truncate text-xs text-slate-400 md:inline">{init.lead.code} · {init.lead.name}</span>}
         <div className="ml-auto flex items-center gap-1">
-          <span className="mr-1 hidden text-sm font-semibold text-slate-600 sm:inline">Shading:</span>
-          <TopBtn active={sunOpen} onClick={() => setSunOpen(!sunOpen)} title="Sun path & live shadows"><Sun className="h-4 w-4" /></TopBtn>
-          <TopBtn active={heatmap} onClick={() => { setHeatmap(!heatmap); if (!heatmap) setModal(null); }} title="Annual shading heatmap"><Grid3x3 className="h-4 w-4" /></TopBtn>
-          <TopBtn onClick={() => (fresh ? setModal("results") : (setHeatmap(true), runAnalysis(), setModal("results")))} title="Shading results"><LayoutGrid className="h-4 w-4" /></TopBtn>
+          <span id="shade-mode-label" className="mr-1 hidden text-sm font-semibold text-slate-600 lg:inline">Shading</span>
+          <div role="radiogroup" aria-labelledby="shade-mode-label" className="flex rounded-lg bg-slate-100 p-0.5">
+            {([["off", "Off", null, "Hide shading"], ["live", "Live sun", Sun, "Shadows at a chosen date and time"], ["annual", "Annual", Grid3x3, "Each module's solar access over a full year"]] as const).map(([m, label, Icon, title]) => (
+              <button
+                key={m}
+                type="button"
+                role="radio"
+                aria-checked={shadeMode === m}
+                title={title}
+                onClick={() => setShadeMode(m)}
+                className={clsx("flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold", shadeMode === m ? "bg-white text-teal-700 shadow-sm" : "text-slate-500 hover:text-slate-700")}
+              >
+                {Icon && <Icon className="h-3.5 w-3.5" />}<span className={clsx(Icon && "hidden sm:inline")}>{label}</span>
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={() => { if (!fresh && !analysing) runAnalysis(); setShadeMode("annual"); setModal("results"); }} title="Shading results: loss, energy and per-module detail" className="ml-1 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100">
+            <LayoutGrid className="h-4 w-4" /><span className="hidden md:inline">Results</span>
+          </button>
           <div className="mx-1 h-6 w-px bg-slate-200" />
           <TopBtn onClick={downloadReport} title="Download shading report (CSV)"><Download className="h-4 w-4" /></TopBtn>
           {canEdit && <TopBtn onClick={share} title="Share preview with customer"><Share2 className="h-4 w-4" /></TopBtn>}
@@ -758,7 +789,7 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
         <main className="relative min-w-0 flex-1 bg-slate-900" onContextMenu={(e) => e.preventDefault()}>
           {view === "2d" ? (
             <Map2D
-              design={design} scene={scene} tool={tool} selection={selection} panelColors={panelColors} shadows={shadows} labelSize={labelSize} tileSource={tileSource} units={units}
+              design={design} scene={scene} tool={tool} selection={selection} panelColors={panelColors} panelTips={panelTips} shadows={shadows} labelSize={labelSize} tileSource={tileSource} units={units}
               activeString={activeString} fitKey={fitKey}
               onSelect={(s) => { setSelection(s); if (s) setTab(s.type === "zone" ? "zones" : "blockers"); }}
               onFinishShape={onFinishShape}
@@ -783,16 +814,26 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
           {sunOpen && (
             <div className="absolute left-3 top-3 z-[500] w-72 rounded-xl bg-white/95 p-4 shadow-xl backdrop-blur">
               <div className="mb-2 flex items-center justify-between">
-                <h4 className="font-semibold">Sun path</h4>
-                <button onClick={() => setSunOpen(false)} className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
+                <h4 className="font-semibold">Live sun</h4>
+                <button onClick={() => setShadeMode("off")} aria-label="Close live sun" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
               </div>
               <SunControls when={when} onChange={setWhen} lat={design.center.lat} lng={design.center.lng} compact={view === "3d"} />
-              {instant && scene.panels.length > 0 && (
-                <div className="mt-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
-                  Right now: <b>{instant.panels.filter((p) => p && p.shadedArea > 0).length}</b> of {summary.panelCount} modules touched by shade · output loss{" "}
-                  <b>{((instant.panels.reduce((a, p) => a + (p?.electricalLoss ?? 0), 0) / Math.max(1, summary.panelCount)) * 100).toFixed(0)}%</b>
-                </div>
-              )}
+              <div className="mt-3 rounded-lg bg-slate-50 p-2 text-xs text-slate-600" aria-live="polite">
+                {!live || live.total === 0 ? (
+                  "Add a roof zone with modules to see which ones are shaded."
+                ) : live.night ? (
+                  "The sun is below the horizon at this time. Move the time slider into daylight."
+                ) : (
+                  <>
+                    Instant output loss <b>{live.lossPct.toFixed(0)}%</b> · <b>{live.shaded}</b> of {live.total} modules touched by shade
+                    <ul className="mt-2 space-y-1">
+                      {LIVE_SHADE_LEGEND.map((l) => (
+                        <li key={l.label} className="flex items-center gap-2"><span className="h-3 w-5 shrink-0 rounded-sm" style={{ background: l.color }} />{l.label}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
             </div>
           )}
 
@@ -800,6 +841,9 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
           {heatmap && (
             <div className="absolute bottom-20 left-3 z-[500] rounded-xl bg-white/95 p-3 text-xs shadow-xl">
               <div className="mb-1.5 flex items-center gap-2 font-semibold">Annual solar access {analysing && <Loader2 className="h-3 w-3 animate-spin" />}</div>
+              {scene.panels.length === 0 ? <div className="mb-1 text-slate-500">Add a roof zone with modules to see shading.</div>
+                : failedKey === geomKey ? <div className="mb-1 text-red-600">Analysis failed. Change the design to retry.</div>
+                : !fresh && <div className="mb-1 text-slate-500">{analysing ? "Recalculating…" : "Updating…"}{analysis ? " Colours show the previous result." : ""}</div>}
               {[["≥ 95%", "#16a34a"], ["90–95%", "#84cc16"], ["80–90%", "#eab308"], ["70–80%", "#f97316"], ["< 70%", "#dc2626"]].map(([l, c]) => (
                 <div key={l} className="flex items-center gap-2 py-0.5"><span className="h-3 w-5 rounded-sm" style={{ background: c }} />{l}</div>
               ))}
@@ -931,7 +975,7 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
             <li>Set the <b>zone height</b> (building height), parapet height and structure height. They decide what shades what.</li>
             <li>Modules fill the roof automatically, respecting the setback and an auto row gap that avoids row-to-row shading between 9 am and 3 pm all year. Click any module to remove or restore it.</li>
             <li>Add <b>Blockers</b>: water tanks, staircase rooms, trees and neighbouring buildings, with their real heights.</li>
-            <li>Open <b>Shading → heatmap</b> for annual losses per module, and the <b>sun</b> button to scrub shadows through the day and year.</li>
+            <li>Switch <b>Shading</b> to <b>Annual</b> for each module&apos;s yearly solar access, or to <b>Live sun</b> to scrub shadows through the day and year. Hover a module for its numbers.</li>
             <li>In <b>Layout → Inverter</b>, add an inverter (or let Auto-string pick one) and string the modules; <b>Wire</b> sizes the DC/AC cables.</li>
           </ol>
         </Modal>

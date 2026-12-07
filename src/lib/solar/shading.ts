@@ -732,6 +732,30 @@ export function instantShading(scene: Scene, date: Date, lat: number, lng: numbe
   };
 }
 
+/** Live-sun module colours, indexed by how many of the 3 bypass-diode cell groups are in shadow. */
+export const LIVE_SHADE_LEGEND = [
+  { color: "#1d4ed8", label: "In full sun" },
+  { color: "#f59e0b", label: "1 of 3 cell groups shaded" },
+  { color: "#dc2626", label: "2 of 3 cell groups shaded" },
+  { color: "#334155", label: "Fully shaded or sun behind module" },
+] as const;
+
+export function liveShadeColor(s: PanelShade): string {
+  return LIVE_SHADE_LEGEND[Math.min(3, Math.round(s.electricalLoss * 3))].color;
+}
+
+/** Headline numbers for the live-sun panel. At night nothing is "shaded": the sun is simply down. */
+export function liveSummary(r: { sun: SunPos; panels: (PanelShade | null)[] }) {
+  const active = r.panels.filter((p): p is PanelShade => !!p);
+  if (r.sun.elevation <= 0.5) return { night: true, shaded: 0, total: active.length, lossPct: 0 };
+  return {
+    night: false,
+    shaded: active.filter((p) => p.shadedArea > 0).length,
+    total: active.length,
+    lossPct: active.length ? (active.reduce((a, p) => a + p.electricalLoss, 0) / active.length) * 100 : 0,
+  };
+}
+
 /**
  * Shadow outlines cast onto a horizontal plane at height planeZ (e.g. a roof) — for drawing.
  * A prism's shadow is returned as pieces (bottom face, top face, one quad per side) whose union is
