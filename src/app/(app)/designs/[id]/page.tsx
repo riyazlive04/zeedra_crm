@@ -12,13 +12,13 @@ export default async function DesignPage({ params }: { params: Promise<{ id: str
   const { id } = await params;
   const d = await db.solarDesign.findFirst({
     where: { id, organizationId: session.orgId },
-    include: { lead: { select: { id: true, name: true, code: true, address: true } } },
+    include: { lead: { select: { id: true, name: true, code: true, address: true } }, organization: { select: { name: true } } },
   });
   if (!d) notFound();
   return (
     <DesignEditor
       canEdit={can(session, "leads:edit")}
-      init={{ id: d.id, name: d.name, data: parseDesign(d.data, { lat: d.lat, lng: d.lng }), lead: d.lead, shareToken: d.shareToken }}
+      init={{ id: d.id, name: d.name, data: parseDesign(d.data, { lat: d.lat, lng: d.lng }), lead: d.lead, shareToken: d.shareToken, orgName: d.organization.name }}
     />
   );
 }

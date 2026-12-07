@@ -3,10 +3,12 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import clsx from "clsx";
 import {
   ArrowLeft, Box, ChevronDown, Copy, Download, ExternalLink, Grid3x3, Map as MapIcon, MousePointer2, Pencil, Plane, Plus, Redo2,
-  Save, Share2, Sun, Trash2, Undo2, X, Zap, Cable, LayoutGrid, HelpCircle, Check, AlertTriangle, Loader2, SquarePlus,
+  Save, Share2, Sun, Trash2, Undo2, X, Zap, Cable, LayoutGrid, HelpCircle, Check, AlertTriangle, Loader2, SquarePlus, Printer,
 } from "lucide-react";
 import {
   accessColor, annualAnalysis, buildScene, defaultZone, designSummary, instantShading, pointInPolygon, polygonArea, shadowPolygons, siteDate,
@@ -19,8 +21,8 @@ import {
 } from "@/lib/solar/equipment";
 import { api } from "@/lib/client";
 import { useToast } from "@/components/toast";
-import { panelId, wiringOrder, fmtLen, fmtArea, STRING_COLORS, uid, MONTHS, type Selection, type Tool } from "./common";
-import { SunControls, type When } from "./sun-controls";
+import { panelId, wiringOrder, fmtLen, fmtArea, STRING_COLORS, uid, MONTHS, LOSS_BINS, lossBin, type Selection, type Tool } from "./common";
+import { SunControls, SunPathDiagram, type When } from "./sun-controls";
 import type { TileSource } from "./map2d";
 
 const Map2D = dynamic(() => import("./map2d"), { ssr: false, loading: () => <div className="h-full w-full animate-pulse bg-slate-800" /> });
@@ -32,6 +34,7 @@ export interface EditorInit {
   data: DesignData;
   lead: { id: string; name: string; code: string; address: string | null } | null;
   shareToken: string | null;
+  orgName?: string;
 }
 
 type Climate = { clearness: number[]; ghiMonthly: number[]; minC: number; maxC: number; source: string } | null;
@@ -75,7 +78,7 @@ function NumField({ label, value, onChange, unit, step = 0.1, min, max, disabled
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) {
   return (
-    <div className="fixed inset-0 z-[70] grid place-items-center bg-slate-900/50 p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[1100] grid place-items-center bg-slate-900/50 p-4" onMouseDown={onClose}>
       <div className={clsx("max-h-[85vh] w-full overflow-hidden rounded-2xl bg-white shadow-2xl", wide ? "max-w-3xl" : "max-w-md")} onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
           <h3 className="font-semibold text-slate-800">{title}</h3>
@@ -115,6 +118,13 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
   const [fitKey, setFitKey] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; target: { type: "zone" | "blocker" | "panel"; id: string } } | null>(null);
   const [modal, setModal] = useState<null | "module" | "inverter" | "drone" | "help" | "share" | "results">(null);
+  const [printing, setPrinting] = useState(false);
+  // Print after the report portal has rendered; window.print() blocks until the dialog closes.
+  useEffect(() => {
+    if (!printing) return;
+    const t = setTimeout(() => { window.print(); setPrinting(false); }, 100);
+    return () => clearTimeout(t);
+  }, [printing]);
   const [addMenu, setAddMenu] = useState<null | "zone" | "blocker">(null);
   const [activeString, setActiveString] = useState<string[] | null>(null);
   const [activeTarget, setActiveTarget] = useState({ inverterIndex: 0, mppt: 0 });
@@ -530,6 +540,15 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
   };
 
   // ── Report
+  const zoneName = (id: string) => design.zones.find((z) => z.id === id)?.name ?? "";
+  const reportFacts: [string, string][] = [
+    ["Customer", init.lead ? `${init.lead.name} (${init.lead.code})` : "—"],
+    ["Site", init.lead?.address || `${design.center.lat.toFixed(5)}, ${design.center.lng.toFixed(5)}`],
+    ["System", `${summary.systemKw} kWp · ${summary.panelCount} modules`],
+    ["Module", `${moduleModel.brand} ${moduleModel.model}`.trim()],
+    ["Weather", climate?.source ?? "Default clearness 0.75"],
+    ["Date", new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })],
+  ];
   const downloadReport = () => {
     const r = fresh ?? annualAnalysis(design, scene, { monthlyGhi: climate?.ghiMonthly, monthlyClearness: climate?.clearness });
     if (!fresh) setAnalysis({ key: geomKey, result: r });
@@ -543,6 +562,9 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
       ["Roof area (m²)", summary.areaM2],
       ["Shading loss: electrical, bypass-diode model (%)", r.shadingLossPct.toFixed(2)],
       ["Shading loss: area only (%)", r.geometricLossPct.toFixed(2)],
+      ["TSRF (%)", (r.tsrf * 100).toFixed(1)],
+      ["TOF (%)", (r.tof * 100).toFixed(1)],
+      ["Modules shade-free 9am-3pm (%)", r.shadeFree9to3Pct.toFixed(0)],
       ["Annual energy (kWh)", Math.round(r.annualKwh)],
       ["Specific yield (kWh/kWp)", Math.round(r.specificYield)],
       ["Weather", climate?.source ?? "Default clearness 0.75"],
@@ -550,11 +572,17 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
       ["Month", "kWh", "Shading loss %"],
       ...MONTHS.map((m, i) => [m, Math.round(r.monthlyKwh[i]), r.monthlyLossPct[i].toFixed(2)]),
       [],
-      ["Zone", "Module (row:col)", "Solar access %", "Area-only access %", "Sky view %", "kWh/yr", "String"],
+      ["Zone", "Modules", "Solar access %", "TOF %", "TSRF %", "kWh/yr"],
+      ...r.zones.map((z) => [zoneName(z.zoneId), z.panelCount, (z.solarAccess * 100).toFixed(1), (z.tof * 100).toFixed(1), (z.tsrf * 100).toFixed(1), Math.round(z.annualKwh)]),
+      [],
+      ["Shading loss % by local hour", ...Array.from({ length: 24 }, (_, h) => `${h}:00`)],
+      ...MONTHS.map((m, i) => [m, ...r.hourlyLossPct[i].map((v) => (v == null ? "" : v.toFixed(1)))]),
+      [],
+      ["Zone", "Module (row:col)", "Solar access %", "Area-only access %", "Sky view %", "TOF %", "TSRF %", "Shade-free 9-3", "kWh/yr", "String"],
       ...r.panels.map((p) => {
         const pid = `${p.zoneId}|${p.key}`;
         const si = strings.findIndex((s) => s.panels.includes(pid));
-        return [design.zones.find((z) => z.id === p.zoneId)?.name ?? "", p.key, (p.solarAccess * 100).toFixed(1), (p.geometricAccess * 100).toFixed(1), (p.skyView * 100).toFixed(0), Math.round(p.annualKwh), si >= 0 ? strings[si].id : ""];
+        return [zoneName(p.zoneId), p.key, (p.solarAccess * 100).toFixed(1), (p.geometricAccess * 100).toFixed(1), (p.skyView * 100).toFixed(0), (p.tof * 100).toFixed(1), (p.tsrf * 100).toFixed(1), p.shadeFree9to3 ? "yes" : "no", Math.round(p.annualKwh), si >= 0 ? strings[si].id : ""];
       }),
     ];
     const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -998,9 +1026,33 @@ export function DesignEditor({ init, canEdit }: { init: EditorInit; canEdit: boo
           {analysing || !fresh ? (
             <div className="flex items-center gap-2 py-10 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Simulating the sun every 30 minutes across a full year…</div>
           ) : (
-            <ResultsView r={fresh} climate={climate} />
+            <>
+              <div className="mb-4 flex justify-end gap-2">
+                <button type="button" onClick={downloadReport} className="flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Download className="h-3.5 w-3.5" /> CSV</button>
+                <button type="button" onClick={() => setPrinting(true)} className="flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"><Printer className="h-3.5 w-3.5" /> Print / Save PDF</button>
+              </div>
+              <ResultsView r={fresh} climate={climate} zoneName={zoneName} lat={design.center.lat} lng={design.center.lng} />
+            </>
           )}
         </Modal>
+      )}
+      {printing && fresh && createPortal(
+        <div className="shade-print">
+          <header className="mb-4 flex items-start justify-between border-b-2 border-teal-600 pb-3">
+            <div>
+              <div className="text-xs font-semibold uppercase tracking-wide text-teal-700">{init.orgName ?? ""}</div>
+              <h1 className="text-xl font-bold">Shading analysis report</h1>
+              <div className="text-sm text-slate-600">{name}</div>
+            </div>
+          </header>
+          <dl className="mb-5 grid grid-cols-2 gap-x-6 gap-y-1 text-xs">
+            {reportFacts.map(([k, v]) => (
+              <div key={k} className="flex gap-2"><dt className="w-20 shrink-0 text-slate-500">{k}</dt><dd className="font-medium">{v}</dd></div>
+            ))}
+          </dl>
+          <ResultsView r={fresh} climate={climate} zoneName={zoneName} lat={design.center.lat} lng={design.center.lng} chartWidth={680} />
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -1474,45 +1526,112 @@ function DroneModal({ overlay, onSet, onOpacity, onRemove, onClose }: { overlay:
   );
 }
 
-function ResultsView({ r, climate }: { r: AnalysisResult; climate: Climate }) {
-  const maxKwh = Math.max(...r.monthlyKwh, 1);
+const AXIS = { fontSize: 11, fill: "#64748b" };
+const pct = (v: number, d = 1) => `${(v * 100).toFixed(d)}%`;
+
+/** Shading results. `chartWidth` fixes the chart size (print), otherwise it fills its container. */
+function ResultsView({ r, climate, zoneName, lat, lng, chartWidth }: { r: AnalysisResult; climate: Climate; zoneName: (id: string) => string; lat: number; lng: number; chartWidth?: number }) {
   const worst = [...r.panels].sort((a, b) => a.solarAccess - b.solarAccess).slice(0, 5);
+  const data = MONTHS.map((m, i) => ({ m, kWh: Math.round(r.monthlyKwh[i]) }));
+  // Only the daylight hours that appear in at least one month.
+  const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => r.hourlyLossPct.some((row) => row[h] != null));
+  const chart = (
+    <BarChart width={chartWidth} height={190} data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+      <CartesianGrid stroke="#eef0f3" vertical={false} />
+      <XAxis dataKey="m" tick={AXIS} tickLine={false} axisLine={false} />
+      <YAxis tick={AXIS} tickLine={false} axisLine={false} width={48} tickFormatter={(v: number) => v.toLocaleString("en-IN")} />
+      <ChartTooltip cursor={{ fill: "#f1f5f9" }} formatter={(v: number) => [`${v.toLocaleString("en-IN")} kWh`, "Energy"]} />
+      <Bar dataKey="kWh" fill="#0d9488" radius={[4, 4, 0, 0]} maxBarSize={32} isAnimationActive={!chartWidth} />
+    </BarChart>
+  );
+  const kpis: [string, string, string][] = [
+    ["Shading loss", `${r.shadingLossPct.toFixed(1)}%`, `area-only ${r.geometricLossPct.toFixed(1)}%`],
+    ["TSRF", pct(r.tsrf, 0), `TOF ${pct(r.tof, 0)} × access ${(100 - r.shadingLossPct).toFixed(0)}%`],
+    ["Annual energy", `${Math.round(r.annualKwh).toLocaleString("en-IN")} kWh`, `${r.systemKw.toFixed(2)} kWp`],
+    ["Specific yield", `${Math.round(r.specificYield).toLocaleString("en-IN")}`, "kWh per kWp per year"],
+    ["Shade-free 9am–3pm", `${r.shadeFree9to3Pct.toFixed(0)}%`, "of modules, all year"],
+  ];
   return (
-    <div className="space-y-5">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {[
-          ["Shading loss", `${r.shadingLossPct.toFixed(1)}%`, "electrical, incl. bypass-diode mismatch"],
-          ["Area-only loss", `${r.geometricLossPct.toFixed(1)}%`, "what simple tools report"],
-          ["Annual energy", `${Math.round(r.annualKwh).toLocaleString("en-IN")} kWh`, `${r.systemKw.toFixed(2)} kWp`],
-          ["Specific yield", `${Math.round(r.specificYield)} kWh/kWp`, "per year"],
-        ].map(([l, v, s]) => (
-          <div key={l} className="rounded-xl bg-slate-50 p-3"><div className="text-xs text-slate-500">{l}</div><div className="text-lg font-bold text-slate-800">{v}</div><div className="text-[11px] text-slate-400">{s}</div></div>
+    <div className="space-y-6 text-slate-800">
+      <div className="avoid-break grid grid-cols-2 gap-3 sm:grid-cols-5">
+        {kpis.map(([l, v, sub]) => (
+          <div key={l} className="rounded-xl bg-slate-50 p-3"><div className="text-xs text-slate-500">{l}</div><div className="text-lg font-bold">{v}</div><div className="text-[11px] text-slate-500">{sub}</div></div>
         ))}
       </div>
-      <div>
-        <div className="mb-2 text-sm font-semibold">Monthly generation & shading loss</div>
-        <div className="flex h-36 items-end gap-1.5">
-          {r.monthlyKwh.map((k, i) => (
-            <div key={i} className="flex flex-1 flex-col items-center gap-1">
-              <div className="text-[10px] text-red-500">{r.monthlyLossPct[i] >= 0.05 ? `${r.monthlyLossPct[i].toFixed(1)}%` : ""}</div>
-              <div className="w-full rounded-t bg-teal-500" style={{ height: `${(k / maxKwh) * 100}px` }} title={`${Math.round(k)} kWh`} />
-              <div className="text-[10px] text-slate-500">{MONTHS[i]}</div>
-            </div>
-          ))}
-        </div>
-      </div>
-      {worst.length > 0 && worst[0].solarAccess < 0.98 && (
-        <div>
-          <div className="mb-1 text-sm font-semibold">Most shaded modules</div>
+
+      {r.zones.length > 1 && (
+        <section className="avoid-break">
+          <h4 className="mb-1 text-sm font-semibold">By roof</h4>
           <table className="w-full text-xs">
-            <thead><tr className="text-left text-slate-500"><th>Module</th><th>Solar access</th><th>Area-only</th><th>Sky view</th><th className="text-right">kWh/yr</th></tr></thead>
-            <tbody>{worst.map((p) => <tr key={p.index} className="border-t border-slate-100"><td className="py-1">{p.key}</td><td style={{ color: accessColor(p.solarAccess) }} className="font-semibold">{(p.solarAccess * 100).toFixed(1)}%</td><td>{(p.geometricAccess * 100).toFixed(1)}%</td><td>{(p.skyView * 100).toFixed(0)}%</td><td className="text-right">{Math.round(p.annualKwh)}</td></tr>)}</tbody>
+            <thead><tr className="text-left text-slate-500"><th className="py-1">Roof</th><th>Modules</th><th>Solar access</th><th>TOF</th><th>TSRF</th><th className="text-right">kWh/yr</th></tr></thead>
+            <tbody>{r.zones.map((z) => (
+              <tr key={z.zoneId} className="border-t border-slate-100"><td className="py-1">{zoneName(z.zoneId)}</td><td>{z.panelCount}</td><td>{pct(z.solarAccess)}</td><td>{pct(z.tof)}</td><td className="font-semibold">{pct(z.tsrf)}</td><td className="text-right">{Math.round(z.annualKwh).toLocaleString("en-IN")}</td></tr>
+            ))}</tbody>
           </table>
-          <p className="mt-1 text-xs text-slate-500">Tip: modules below ~80% usually cost more than they earn on a string inverter. Remove or move them, or use optimisers/micro-inverters.</p>
-        </div>
+        </section>
       )}
-      <p className="text-xs text-slate-400">
-        Method: NOAA sun position every 30 min on a representative day each month · 3D ray-traced shadows from blockers, parapets and other rows · 3 bypass-diode substrings per module · sky-view-reduced diffuse light · weather from {climate?.source ?? "default clearness 0.75 (weather service unavailable)"} · performance ratio applied for inverter, temperature, wiring and soiling losses.
+
+      <section className="avoid-break">
+        <h4 className="mb-2 text-sm font-semibold">Monthly generation (kWh)</h4>
+        {chartWidth ? chart : <ResponsiveContainer width="100%" height={190}>{chart}</ResponsiveContainer>}
+      </section>
+
+      <section className="avoid-break">
+        <h4 className="mb-1 text-sm font-semibold">When shading happens: loss % by month and hour</h4>
+        <div className="overflow-x-auto">
+          <table className="w-full border-separate border-spacing-0.5 text-center text-[10px] tabular-nums">
+            <thead><tr className="text-slate-500"><th />{hours.map((h) => <th key={h} className="font-normal">{h}</th>)}<th className="pl-1 font-semibold">Month</th></tr></thead>
+            <tbody>
+              {MONTHS.map((m, i) => (
+                <tr key={m}>
+                  <th className="pr-1 text-left font-normal text-slate-500">{m}</th>
+                  {hours.map((h) => {
+                    const v = r.hourlyLossPct[i][h];
+                    if (v == null) return <td key={h} className="text-slate-300">–</td>;
+                    const b = lossBin(v);
+                    return <td key={h} title={`${m}, ${h}:00–${h + 1}:00: ${v.toFixed(1)}% lost to shade`} className="rounded-sm py-0.5" style={{ background: b.bg, color: b.fg }}>{v < 0.5 ? "" : v.toFixed(0)}</td>;
+                  })}
+                  <td className="pl-1 font-semibold">{r.monthlyLossPct[i].toFixed(1)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+          <span>Local clock hour. Loss:</span>
+          {LOSS_BINS.map((b) => <span key={b.label} className="flex items-center gap-1"><span className="h-3 w-4 rounded-sm border border-slate-200" style={{ background: b.bg }} />{b.label}</span>)}
+        </div>
+      </section>
+
+      <section className="avoid-break grid items-center gap-4 sm:grid-cols-[220px_1fr]">
+        <SunPathDiagram lat={lat} lng={lng} horizon={r.horizon} />
+        <div className="text-xs text-slate-600">
+          <h4 className="mb-1 text-sm font-semibold text-slate-800">Sun path and obstructions</h4>
+          <p>Blue arcs: the sun&apos;s path on 21 June and 21 December, the longest and shortest days. Every day of the year falls between them.</p>
+          <p className="mt-1"><span className="mr-1 inline-block h-3 w-4 rounded-sm bg-slate-500/40 align-middle" />Grey: sky hidden by obstructions for the most-shaded module. Where the sun path crosses grey, some modules are in shade.</p>
+        </div>
+      </section>
+
+      <section className="avoid-break">
+        <h4 className="mb-1 text-sm font-semibold">Most shaded modules</h4>
+        {worst.length === 0 || worst[0].solarAccess >= 0.98 ? (
+          <p className="text-xs text-slate-600">No significant shading: every module gets at least 98% of its unshaded sunlight.</p>
+        ) : (
+          <>
+            <table className="w-full text-xs">
+              <thead><tr className="text-left text-slate-500"><th className="py-1">Module</th><th>Roof</th><th>Solar access</th><th>TSRF</th><th>Area-only</th><th>Sky view</th><th className="text-right">kWh/yr</th></tr></thead>
+              <tbody>{worst.map((p) => (
+                <tr key={p.index} className="border-t border-slate-100"><td className="py-1">{p.key}</td><td>{zoneName(p.zoneId)}</td><td className="font-semibold">{pct(p.solarAccess)}</td><td>{pct(p.tsrf)}</td><td>{pct(p.geometricAccess)}</td><td>{pct(p.skyView, 0)}</td><td className="text-right">{Math.round(p.annualKwh).toLocaleString("en-IN")}</td></tr>
+              ))}</tbody>
+            </table>
+            <p className="mt-1 text-xs text-slate-500">Modules below about 80% usually cost more than they earn on a string inverter. Remove or move them, or use optimisers or micro-inverters.</p>
+          </>
+        )}
+      </section>
+
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        <b>Terms.</b> Solar access: sunlight a module receives with shading, as a share of what it would get unshaded. TOF (tilt &amp; orientation factor): unshaded sunlight on the module compared with a plane tilted at the site latitude facing the equator. TSRF (total solar resource fraction) = TOF × solar access.{" "}
+        <b>Method.</b> NOAA sun position every 30 min on a representative day each month · 3D ray-traced shadows from blockers, parapets and other rows · 3 bypass-diode cell groups per module · sky-view-reduced diffuse light · weather from {climate?.source ?? "default clearness 0.75 (weather service unavailable)"} · performance ratio applied for inverter, temperature, wiring and soiling losses.
       </p>
     </div>
   );

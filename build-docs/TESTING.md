@@ -23,3 +23,9 @@
 - New: `F3 AC1`–`AC6` + southern-hemisphere reference plane.
 - Regression: shading 28/28, engine 13/13. `tsc --noEmit` clean.
 - Sanity values (Chennai, 12 m roof): south 13° TOF 1.00; north 30° TOF 0.78; east 10° TOF 0.97; SE tower: TSRF 0.94, horizon peak 105–135°, Dec loss 36–54% at 9–11 am vs ≤1% at 2–4 pm, shade-free 9–3 = 4% of modules.
+
+### F4 Results view and printable report (2026-12-07)
+- New: `F4 AC4` horizonPath rings/position/empty; loss bins cover all values.
+- Regression: shading 30/30, engine 13/13. `tsc --noEmit` clean.
+- Manual: AC1 results modal shows 5 KPIs, monthly chart, month×hour table + legend, sun path with obstruction horizon, most-shaded table (zone table only shown with >1 roof). AC2 report portal is a direct `body` child, chart renders static (animation off) at 680 px; checked via a stubbed `window.print` preview (real dialog not opened: blocks automation). AC3 CSV columns added (code review).
+- Found and fixed: map legend/toolbar (z 500) drew over editor modals (z 70) → modal z 1100 (pre-existing bug).

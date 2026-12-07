@@ -18,6 +18,7 @@ import {
   sunPosition,
   type DesignData,
 } from "@/lib/solar/shading";
+import { horizonPath, lossBin } from "@/components/design/common";
 
 const CHENNAI = { lat: 13.0827, lng: 80.2707 };
 
@@ -344,5 +345,30 @@ describe("F3 shade metrics", () => {
     d.zones.push({ ...defaultZone("z1", "Roof", [{ x: -6, y: -6 }, { x: 6, y: -6 }, { x: 6, y: 6 }, { x: -6, y: 6 }].map(proj.toLatLng), SYD.lat), parapetHeight: 0, tilt: 34, azimuth: 0, alignToRoof: false });
     const r = annualAnalysis(d);
     expect(r.tof).toBeGreaterThan(0.97);
+  });
+});
+
+describe("F4 shade report helpers", () => {
+  it("F4 AC4: horizonPath is two closed rings (rim + horizon), empty when nothing is above the horizon", () => {
+    const h = Array(24).fill(0);
+    expect(horizonPath(h, 80, 100)).toBe("");
+    expect(horizonPath([], 80, 100)).toBe("");
+    h[8] = 45;
+    const d = horizonPath(h, 80, 100);
+    expect(d.match(/M/g)).toHaveLength(2);
+    expect(d.match(/Z/g)).toHaveLength(2);
+    expect(d.split("L")).toHaveLength(1 + 2 * 23);
+    expect(d.startsWith("M100.0,20.0")).toBe(true); // north point on the rim, north up
+    // Bin 8 = azimuth 120°, elevation 45° → half the radius from centre.
+    const r = 40, a = (120 * Math.PI) / 180;
+    expect(d).toContain(`${(100 + r * Math.sin(a)).toFixed(1)},${(100 - r * Math.cos(a)).toFixed(1)}`);
+  });
+
+  it("F4: loss bins are ordered light to dark and cover every value", () => {
+    expect(lossBin(0).label).toBe("< 1%");
+    expect(lossBin(3).label).toBe("1–5%");
+    expect(lossBin(19.9).label).toBe("5–20%");
+    expect(lossBin(49).label).toBe("20–50%");
+    expect(lossBin(100).label).toBe("≥ 50%");
   });
 });

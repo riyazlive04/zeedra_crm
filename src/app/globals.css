@@ -136,3 +136,12 @@ body {
 }
 .pv-portrait { background-size: 100% 100%, 25% 100%, 100% 12.5%, 100% 100%; }
 .pv-landscape { background-size: 100% 100%, 12.5% 100%, 100% 25%, 100% 100%; }
+
+/* Shade report: rendered into a body-level portal only while printing; hides the rest of the app. */
+.shade-print { display: none; }
+@media print {
+  body:has(> .shade-print) > *:not(.shade-print) { display: none !important; }
+  .shade-print { display: block; page: shade; color: #0f172a; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .shade-print .avoid-break { break-inside: avoid; }
+  @page shade { size: A4 portrait; margin: 12mm; }
+}

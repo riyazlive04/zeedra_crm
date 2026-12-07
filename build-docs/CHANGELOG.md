@@ -14,3 +14,9 @@ _(one entry per feature commit)_
 ## F3 shade-metrics (2026-12-07)
 - `annualAnalysis` now also returns TOF, TSRF (per module, per zone, system), month×hour loss table, obstruction horizon profile (worst module, 15° bins) and 9am–3pm shade-free %.
 - TOF reference = tilt |lat|, equator-facing (documented simplification of "optimal orientation").
+
+## F4 shade-report (2026-12-07)
+- Results: 5 KPI tiles (loss, TSRF, energy, yield, shade-free 9–3), per-roof table, single-axis monthly kWh chart, month×hour loss table (sequential red bins + legend), sun path with obstruction horizon, glossary.
+- Print / Save PDF: report rendered into a body portal with company name, customer, site, system, module, weather, date; `@page shade` A4 with 12 mm margins, scoped via `body:has(> .shade-print)` so quote printing is unchanged.
+- CSV gains TOF/TSRF/shade-free, zone summary and the 12×24 hour table.
+- Editor modals now sit above map overlays.

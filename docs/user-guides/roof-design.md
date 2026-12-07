@@ -132,6 +132,15 @@ One shaded cell switches off its whole cell group, so a small shadow can cost a 
 
 Press **Results** at the top, or the green box at the bottom left, for the full results: shading loss, yearly energy, and generation month by month. The calculation uses the local weather for the site, and it counts the way one shaded cell can switch off part of a panel, so it's stricter than tools that only measure shaded area.
 
+The results also show:
+
+- **TSRF** (total solar resource fraction): how much sunlight the panels get compared with ideal, unshaded panels tilted at the site's latitude and facing south. Many financiers and subsidy schemes ask for this figure.
+- **Shade-free 9am–3pm:** the share of panels that are never shaded during the middle of the day.
+- **When shading happens:** a table of the loss for every month and hour. Darker cells mean more loss.
+- **Sun path and obstructions:** the grey area shows the part of the sky that buildings and trees hide.
+
+Press **Print / Save PDF** to print the report or save it as a PDF for the customer. **CSV** downloads every figure, panel by panel.
+
 ![Shading results](screenshots/roof-design/13-results.jpg)
 
 ## Wire the strings and cables

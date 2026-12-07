@@ -12,6 +12,8 @@
 - Tests: vitest, `tests/*.test.ts`. Shading tests in `tests/shading.test.ts`.
 - Never commit `env 9`, `env 2.example` or any `.env*` file (untracked in repo root, may hold secrets).
 
+- Charts follow the dataviz rule "one axis": monthly loss % lives in the hour table, not a second y-axis.
+
 ## Open questions
 - Should TSRF be persisted on Design for the designs list / proposals? (Needs a migration; deferred.)
 

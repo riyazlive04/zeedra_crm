@@ -63,3 +63,30 @@ export function fmtClock(h: number) {
   const h12 = hh % 12 === 0 ? 12 : hh % 12;
   return `${h12}:${String(mm).padStart(2, "0")} ${ap}`;
 }
+
+/**
+ * SVG path for the obstructed band of a polar sun-path chart (zenith at centre, horizon at the rim,
+ * north up): the area between the rim and the horizon profile. Draw with fill-rule "evenodd".
+ * Returns "" when nothing rises above the horizon.
+ */
+export function horizonPath(horizon: number[], R: number, c: number): string {
+  if (!horizon.length || Math.max(...horizon) <= 0) return "";
+  const step = 360 / horizon.length;
+  const pt = (az: number, el: number) => {
+    const r = R * (1 - el / 90), a = (az * Math.PI) / 180;
+    return `${(c + r * Math.sin(a)).toFixed(1)},${(c - r * Math.cos(a)).toFixed(1)}`;
+  };
+  const rim = horizon.map((_, i) => pt(i * step, 0));
+  const inner = horizon.map((h, i) => pt(i * step, Math.max(0, Math.min(90, h))));
+  return `M${rim.join("L")}Z M${inner.reverse().join("L")}Z`;
+}
+
+/** Sequential (single-hue) bins for shading-loss %: light = little loss, dark = heavy loss. */
+export const LOSS_BINS = [
+  { max: 1, bg: "#f8fafc", fg: "#475569", label: "< 1%" },
+  { max: 5, bg: "#fee2e2", fg: "#7f1d1d", label: "1–5%" },
+  { max: 20, bg: "#fca5a5", fg: "#7f1d1d", label: "5–20%" },
+  { max: 50, bg: "#dc2626", fg: "#ffffff", label: "20–50%" },
+  { max: Infinity, bg: "#991b1b", fg: "#ffffff", label: "≥ 50%" },
+] as const;
+export const lossBin = (pct: number) => LOSS_BINS.find((b) => pct < b.max) ?? LOSS_BINS[LOSS_BINS.length - 1];
