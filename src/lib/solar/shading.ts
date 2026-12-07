@@ -732,22 +732,30 @@ export function instantShading(scene: Scene, date: Date, lat: number, lng: numbe
   };
 }
 
-/** Shadow outlines cast onto a horizontal plane at height planeZ (e.g. a roof) — for drawing. */
+/**
+ * Shadow outlines cast onto a horizontal plane at height planeZ (e.g. a roof) — for drawing.
+ * A prism's shadow is returned as pieces (bottom face, top face, one quad per side) whose union is
+ * exact even for concave footprints; draw them at one opacity so overlaps don't darken.
+ */
 export function shadowPolygons(scene: Scene, sun: SunPos, planeZ = 0): Vec2[][] {
   if (sun.elevation <= 1) return [];
-  const s = sunVector(sun);
   const k = 1 / Math.tan(sun.elevation * D2R);
   const dir = { x: -Math.sin(sun.azimuth * D2R), y: -Math.cos(sun.azimuth * D2R) };
   const proj = (p: Vec2, z: number) => {
     const d = Math.max(0, z - planeZ) * k;
     return { x: p.x + dir.x * d, y: p.y + dir.y * d };
   };
-  void s;
   const out: Vec2[][] = [];
   for (const o of scene.obstructions) {
     if (o.zTop <= planeZ) continue;
     if (o.kind === "prism") {
-      out.push(convexHull([...o.poly.map((p) => proj(p, Math.max(o.zBot, planeZ))), ...o.poly.map((p) => proj(p, o.zTop))]));
+      const bot = o.poly.map((p) => proj(p, Math.max(o.zBot, planeZ)));
+      const top = o.poly.map((p) => proj(p, o.zTop));
+      out.push(bot, top);
+      for (let i = 0, j = o.poly.length - 1; i < o.poly.length; j = i++) {
+        if (Math.hypot(o.poly[i].x - o.poly[j].x, o.poly[i].y - o.poly[j].y) < 1e-6) continue;
+        out.push([bot[j], bot[i], top[i], top[j]]);
+      }
     } else {
       const p = o.panel;
       const c3 = [p.O, add3(p.O, p.U, p.w), add3(add3(p.O, p.U, p.w), p.V, p.l), add3(p.O, p.V, p.l)];

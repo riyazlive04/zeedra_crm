@@ -3,10 +3,13 @@ import {
   annualAnalysis,
   autoRowGap,
   buildScene,
+  convexHull,
   defaultZone,
   emptyDesign,
   instantShading,
   makeProjection,
+  pointInPolygon,
+  shadowPolygons,
   siteDate,
   sunPosition,
   type DesignData,
@@ -194,5 +197,42 @@ describe("panel placement controls", () => {
     const st = scene.zoneStats[0];
     expect(st.kw).toBeCloseTo((st.panelCount * 335) / 1000, 5);
     expect(scene.panels.every((p) => p.watt === 335)).toBe(true);
+  });
+});
+
+describe("F1 shadow outlines", () => {
+  /** Scene with one ground-standing blocker drawn in local metres. */
+  function sceneWith(local: { x: number; y: number }[], height: number) {
+    const d = emptyDesign(CHENNAI);
+    const proj = makeProjection(d.center);
+    d.blockers.push({ id: "b", name: "B", kind: "polygon", points: local.map(proj.toLatLng), height, base: 0 });
+    return buildScene(d);
+  }
+  const inShadow = (pieces: { x: number; y: number }[][], p: { x: number; y: number }) => pieces.some((poly) => pointInPolygon(p, poly));
+
+  it("F1 AC1: an L-shaped building leaves its inner corner lit", () => {
+    const L = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 2 }, { x: 2, y: 2 }, { x: 2, y: 10 }, { x: 0, y: 10 }];
+    const sun = { azimuth: 90, elevation: 45 }; // sun in the east → 10 m shadows to the west
+    const pieces = shadowPolygons(sceneWith(L, 10), sun);
+    expect(inShadow(pieces, { x: 5, y: 5 })).toBe(false); // the notch: lit in reality, inside the old convex hull
+    expect(pointInPolygon({ x: 5, y: 5 }, convexHull(L))).toBe(true);
+    expect(inShadow(pieces, { x: -3, y: 5 })).toBe(true); // behind the tall arm
+    expect(inShadow(pieces, { x: 5, y: 1 })).toBe(true); // under the building itself
+    expect(inShadow(pieces, { x: -12, y: 5 })).toBe(false); // beyond the shadow's reach
+  });
+
+  it("F1 AC2: a rectangular building's shadow matches the swept hull exactly", () => {
+    const R = [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }, { x: 0, y: 3 }];
+    const sun = { azimuth: 200, elevation: 35 };
+    const pieces = shadowPolygons(sceneWith(R, 6), sun);
+    const k = 6 / Math.tan((35 * Math.PI) / 180);
+    const dir = { x: -Math.sin((200 * Math.PI) / 180) * k, y: -Math.cos((200 * Math.PI) / 180) * k };
+    const hull = convexHull([...R, ...R.map((p) => ({ x: p.x + dir.x, y: p.y + dir.y }))]);
+    for (let x = -6; x <= 10; x += 0.37)
+      for (let y = -4; y <= 16; y += 0.37) expect(inShadow(pieces, { x, y })).toBe(pointInPolygon({ x, y }, hull));
+  });
+
+  it("F1: no shadows with the sun at the horizon", () => {
+    expect(shadowPolygons(sceneWith([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }], 5), { azimuth: 90, elevation: 0.5 })).toEqual([]);
   });
 });

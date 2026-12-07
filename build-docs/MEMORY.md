@@ -1,0 +1,18 @@
+# Project memory
+
+## Decisions
+- 2026-12-07: `build-docs/` created for the build workflow; existing `docs/` (architecture, user guides) stays and is not duplicated.
+- 2026-12-07: Shading work keeps the existing physics (NOAA sun, ray-traced beam shading, 3 bypass-diode substrings, sky-view diffuse, NASA POWER GHI). Only outputs, drawing and UX change.
+- No DB schema changes for shading metrics; only `shadingLossPct` and `annualKwh` are persisted on Design. (Plan approved as-is 2026-12-07: TSRF not persisted, report via browser print without map image.)
+
+## Constraints and conventions
+- India time: `tzOffsetFor` returns +5.5 for lng 68–98; all clock-hour features use `siteDate`/`tzOffsetFor`.
+- "Shade-free window" = 09:00–15:00 local, matching the auto row-gap rule.
+- Tests: vitest, `tests/*.test.ts`. Shading tests in `tests/shading.test.ts`.
+- Never commit `env 9`, `env 2.example` or any `.env*` file (untracked in repo root, may hold secrets).
+
+## Open questions
+- Should TSRF be persisted on Design for the designs list / proposals? (Needs a migration; deferred.)
+
+## Known issues
+- Shadows on the 2D map are projected onto every zone-height plane and are not clipped to roof outlines.

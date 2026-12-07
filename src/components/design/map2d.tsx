@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 import L from "leaflet";
-import { MapContainer, TileLayer, Polygon, Polyline, Circle, Marker, ImageOverlay, CircleMarker, Tooltip, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, TileLayer, Pane, Polygon, Polyline, Circle, Marker, ImageOverlay, CircleMarker, Tooltip, useMap, useMapEvents } from "react-leaflet";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Blocker, DesignData, LatLng, Scene, Vec2 } from "@/lib/solar/shading";
 import { panelId, fmtLen, STRING_COLORS, type Selection, type Tool } from "./common";
@@ -358,10 +358,12 @@ export default function Map2D(props: Map2DProps & { onBoundsGetter?: (get: () =>
         />
       ))}
 
-      {/* Shadows (live sun) */}
-      {props.shadows.map((s, i) => (
-        <Polygon key={`sh${i}`} positions={s.map(ll)} interactive={false} pathOptions={{ stroke: false, fillColor: "#020617", fillOpacity: 0.38 }} />
-      ))}
+      {/* Shadows (live sun): opaque pieces in a translucent pane, so their union draws at one even darkness. */}
+      <Pane name="shadows" style={{ zIndex: 399, opacity: 0.38, pointerEvents: "none" }}>
+        {props.shadows.map((s, i) => (
+          <Polygon key={`sh${i}`} positions={s.map(ll)} interactive={false} pathOptions={{ stroke: false, fillColor: "#020617", fillOpacity: 1 }} />
+        ))}
+      </Pane>
 
       {/* Blockers */}
       {design.blockers.map((b) => {
