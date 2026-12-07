@@ -10,6 +10,8 @@ import { SolarEstimate } from "../solar-estimate";
 import { Map } from "../map/map";
 import { api } from "@/lib/client";
 import { useToast } from "../toast";
+import { SwapHint, swapHintFor, type SwapHintState } from "../swap-hint";
+import { parseCoordinates } from "@/lib/coords";
 import { sizeSystem, type SegmentKey } from "@/lib/solar/sizing";
 import { loanPlan } from "@/lib/solar/finance";
 import { basicQualification } from "@/lib/qualification";
@@ -53,6 +55,8 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
   const [saving, setSaving] = useState(false);
   const [geo, setGeo] = useState<{ lat: number; lng: number; label: string }[]>([]);
   const [geoLoading, setGeoLoading] = useState(false);
+  const [swap, setSwap] = useState<SwapHintState | null>(null);
+  const pin = (lat: number, lng: number) => { setF((x) => ({ ...x, lat, lng })); setSwap(null); };
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((x) => ({ ...x, [k]: v }));
 
   const sizing = useMemo(
@@ -66,13 +70,26 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
   const basic = basicQualification({ ...f }, settings);
 
   async function lookup() {
+    // Coordinates or a map link pasted into Address are read exactly, without the address search.
+    const c = parseCoordinates(f.address);
+    if (c) {
+      setGeo([]);
+      if (!c.ok) {
+        const hint = swapHintFor(c);
+        setSwap(hint);
+        if (!hint) toast.error("Check the coordinates", c.error); // the hint box already explains itself
+        return;
+      }
+      pin(c.lat, c.lng);
+      return setSwap(swapHintFor(c));
+    }
     const q = [f.address, f.city, f.pincode].filter(Boolean).join(", ");
     if (q.length < 4) return toast.info("Enter the address first");
     setGeoLoading(true);
     try {
       const r = await api<{ lat: number; lng: number; label: string }[]>(`/api/geocode?q=${encodeURIComponent(q)}`);
       setGeo(r);
-      if (r[0]) setF((x) => ({ ...x, lat: r[0].lat, lng: r[0].lng }));
+      if (r[0]) pin(r[0].lat, r[0].lng);
       else toast.info("Address not found", "Tap the map to drop the pin manually.");
     } catch (e) {
       toast.error("Lookup failed", e instanceof Error ? e.message : undefined);
@@ -146,7 +163,7 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
           <CardHeader title="Site location" subtitle="The pin is the reference point for GPS-verified visits and quotations" icon={<MapPin className="h-4 w-4" />} />
           <div className="grid gap-4 p-5 sm:grid-cols-[2fr_1fr_1fr]">
             <Field label="Address">
-              <input className="input" value={f.address} onChange={(e) => set("address", e.target.value)} placeholder="Door no, street, area" />
+              <input className="input" value={f.address} onChange={(e) => set("address", e.target.value)} placeholder="Door no, street, area (or paste coordinates)" />
             </Field>
             <Field label="City">
               <input className="input" value={f.city} onChange={(e) => set("city", e.target.value)} />
@@ -159,10 +176,11 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
                 <Button type="button" size="sm" onClick={lookup} loading={geoLoading}>
                   <Search className="h-3.5 w-3.5" /> Find address on map
                 </Button>
-                <span className="text-xs text-slate-500">{f.lat ? `Pinned at ${f.lat.toFixed(5)}, ${f.lng!.toFixed(5)}. Tap the map to adjust` : "Or tap the map to drop the pin"}</span>
+                <span className="text-xs text-slate-500">{f.lat ? `Pinned at ${f.lat.toFixed(6)}, ${f.lng!.toFixed(6)}. Tap the map to adjust` : "Or tap the map to drop the pin"}</span>
               </div>
+              {swap && <div className="mb-2"><SwapHint hint={swap} onUse={() => pin(swap.lat, swap.lng)} /></div>}
               {geo.length > 1 && (
-                <select className="input mb-2 text-xs" onChange={(e) => { const g = geo[Number(e.target.value)]; setF((x) => ({ ...x, lat: g.lat, lng: g.lng })); }}>
+                <select className="input mb-2 text-xs" onChange={(e) => { const g = geo[Number(e.target.value)]; pin(g.lat, g.lng); }}>
                   {geo.map((g, i) => (
                     <option key={i} value={i}>
                       {g.label}
@@ -170,7 +188,7 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
                   ))}
                 </select>
               )}
-              <Map height={260} markers={f.lat && f.lng ? [{ id: "site", lat: f.lat, lng: f.lng, color: "#ea580c", label: "Customer site", radius: 9 }] : []} onPick={(lat, lng) => setF((x) => ({ ...x, lat, lng }))} />
+              <Map height={260} markers={f.lat && f.lng ? [{ id: "site", lat: f.lat, lng: f.lng, color: "#ea580c", label: "Customer site", radius: 9 }] : []} onPick={pin} />
             </div>
           </div>
         </Card>

@@ -7,11 +7,12 @@ import { Card, Button } from "@/components/ui";
 import { Map } from "@/components/map/map";
 import { api } from "@/lib/client";
 import { useToast } from "@/components/toast";
+import { SwapHint, swapHintFor, type SwapHintState } from "@/components/swap-hint";
+import { parseCoordinates } from "@/lib/coords";
 
 type Lead = { id: string; name: string; code: string; lat: number | null; lng: number | null; address: string };
 type Place = { lat: number; lng: number; label: string };
 
-const COORDS = /^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/;
 const DEFAULT_CENTER: [number, number] = [13.0827, 80.2707]; // Chennai
 
 /** New roof design for any address: search, paste coordinates, use GPS, or click the roof on the map. */
@@ -21,13 +22,27 @@ export function NewDesignForm({ lead }: { lead: Lead | null }) {
   const [name, setName] = useState(lead ? `${lead.name} rooftop` : "");
   const [q, setQ] = useState(lead?.address ?? "");
   const [results, setResults] = useState<Place[]>([]);
-  const [pick, setPick] = useState<Place | null>(lead?.lat != null && lead?.lng != null ? { lat: lead.lat, lng: lead.lng, label: "Lead's site location" } : null);
+  const [pick, setPickRaw] = useState<Place | null>(lead?.lat != null && lead?.lng != null ? { lat: lead.lat, lng: lead.lng, label: "Lead's site location" } : null);
+  const [swap, setSwap] = useState<SwapHintState | null>(null);
+  // Any new pin clears an old "swapped?" hint.
+  const setPick = (p: Place | null) => { setPickRaw(p); setSwap(null); };
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
 
   const search = async () => {
-    const m = q.trim().match(COORDS);
-    if (m) return setPick({ lat: Number(m[1]), lng: Number(m[2]), label: "Coordinates" });
+    // Coordinates and map links are read here, exactly and offline; anything else is an address.
+    const c = parseCoordinates(q);
+    if (c) {
+      setResults([]);
+      if (!c.ok) {
+        const hint = swapHintFor(c);
+        setSwap(hint);
+        if (!hint) toast.error("Check the coordinates", c.error); // the hint box already explains itself
+        return;
+      }
+      setPick({ lat: c.lat, lng: c.lng, label: "Coordinates" });
+      return setSwap(swapHintFor(c));
+    }
     if (q.trim().length < 4) return toast.error("Type a longer address, or click the roof on the map");
     setBusy(true);
     try {
@@ -101,7 +116,7 @@ export function NewDesignForm({ lead }: { lead: Lead | null }) {
       <div className="text-sm text-slate-600">
         Site location
         <div className="mt-1 flex gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Address, landmark or lat, lng" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && search()} className="min-w-0 flex-1 rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="Address, landmark, coordinates or map link" aria-label="Site location: address, landmark, coordinates or map link" />
           <button type="button" onClick={search} className="rounded-lg border border-slate-200 px-3 hover:bg-slate-50" aria-label="Search">
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
           </button>
@@ -110,6 +125,7 @@ export function NewDesignForm({ lead }: { lead: Lead | null }) {
           </button>
         </div>
       </div>
+      {swap && <SwapHint hint={swap} onUse={() => { setQ(`${swap.lat}, ${swap.lng}`); setPick({ lat: swap.lat, lng: swap.lng, label: "Coordinates" }); }} />}
       {results.length > 1 && (
         <ul className="max-h-40 space-y-1 overflow-y-auto">
           {results.map((r) => (
@@ -132,7 +148,7 @@ export function NewDesignForm({ lead }: { lead: Lead | null }) {
           onPick={(lat, lng) => setPick({ lat, lng, label: "Picked on map" })}
         />
         <p className="mt-1 text-[11px] text-slate-500">
-          {pick ? <>📍 {pick.label} ({pick.lat.toFixed(5)}, {pick.lng.toFixed(5)}). Click the map to move the pin.</> : "Click the roof on the map to drop a pin."}
+          {pick ? <>📍 {pick.label} ({pick.lat.toFixed(6)}, {pick.lng.toFixed(6)}). Click the map to move the pin.</> : "Click the roof on the map to drop a pin."}
         </p>
       </div>
       <Button variant="primary" className="w-full" onClick={create} loading={busy} disabled={!pick}>

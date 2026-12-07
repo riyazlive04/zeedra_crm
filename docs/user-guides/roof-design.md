@@ -24,7 +24,13 @@ You'll find the tool under **Roof Design** in the left sidebar, or press **Roof 
 Open **Roof Design** and fill in **New design** on the right.
 
 - **Design name:** anything that helps you find it later, like "Kumar residence terrace".
-- **Site location:** type an address or landmark and press the search button, or paste coordinates such as `13.04215, 80.23445`. You can also click the roof on the satellite map, or press the location button when you're standing on site.
+- **Site location:** type an address or landmark and press the search button. You can also paste coordinates or a map link, and the pin goes exactly there:
+  - decimal numbers, latitude first: `13.04215, 80.23445`
+  - with N/S/E/W: `13.04215° N, 80.23445° E`
+  - degrees, minutes and seconds: `13°02'31.7"N 80°14'04.0"E` (as shown in Google Maps)
+  - a Google Maps or OpenStreetMap link copied from the address bar. Short `maps.app.goo.gl` links can't be read: open them first and copy the full link or the coordinates.
+
+  If the numbers look the wrong way round, a yellow box offers the corrected point: press **Use this**. You can also click the roof on the satellite map, or press the location button when you're standing on site.
 
 Then press **Open design editor**.
 

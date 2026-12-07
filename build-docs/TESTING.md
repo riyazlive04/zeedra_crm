@@ -36,3 +36,9 @@
 - AC3: `next build` exit 0; worker emitted as its own chunk. Only warning is pre-existing (`jose` CompressionStream in Edge middleware).
 - AC4 (browser, 72-module QA design): worker created after the 400 ms debounce, reply after ~1.16 s, PerformanceObserver logged **no long tasks** on the main thread.
 - Note: running `next build` while `next dev` is up corrupts the dev `.next`; stop dev and `rm -rf .next` first.
+
+### Fix: coordinate entry (2026-12-07)
+- New `tests/coords.test.ts` (AC1–AC5): decimal/letter/DMS/typographic formats, southern & western hemispheres, swap hints, invalid values, addresses stay addresses, Google/Apple/OSM links, short links.
+- Failures found: (1) `N13.0827 E80.2707` → null: the first value took the second value's letter → fixed with a letters-first pattern tried first. (2) Two test mistakes corrected: `200, 300` has no decimals so it is an address by design (test now uses `200.5, 300.1`); `91.5, 80.2` swapped is valid, so a hint is right (test now expects it; `95.5, 200.1` checks the no-hint case).
+- Full suite 154/154. `tsc --noEmit` clean.
+- AC6 (browser): new-design form pinned DMS (13.082694, 80.270694) and a Google place link (13.0827, 80.2707) exactly; `80.2707, 13.0827` showed the hint and "Use this" fixed pin + input; new-lead form same; 0 geocode requests in both.

@@ -24,3 +24,8 @@ _(one entry per feature commit)_
 ## F5 analysis-worker (2026-12-07)
 - Annual analysis runs in `src/lib/solar/shading.worker.ts` via `createAnalysisClient()`; falls back to the main thread if workers are unavailable or crash.
 - `runAnalysisJob` (pure, never throws) shared by worker and fallback; CSV export awaits the same path.
+
+## fix coordinate-entry (2026-12-07)
+- `parseCoordinates` reads decimal, N/S/E/W, DMS and Google/Apple/OSM links locally (exact, offline, worldwide); rejects out-of-range, `0, 0`, bad minutes/seconds.
+- Swapped latitude/longitude → inline "Use this" fix (shared `SwapHint`), in the new-design and new-lead forms.
+- Pins shown to 6 decimals.
