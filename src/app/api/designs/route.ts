@@ -19,7 +19,7 @@ const createSchema = z.object({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   leadId: z.string().optional().nullable(),
-});
+}).refine((v) => !(v.lat === 0 && v.lng === 0), { message: "0, 0 is in the ocean. Pick the site's real location", path: ["lat"] });
 
 export const POST = route("leads:edit", async ({ req, session }) => {
   const input = await parseBody(req, createSchema);

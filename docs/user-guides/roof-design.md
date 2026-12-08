@@ -28,7 +28,10 @@ Open **Roof Design** and fill in **New design** on the right.
   - decimal numbers, latitude first: `13.04215, 80.23445`
   - with N/S/E/W: `13.04215° N, 80.23445° E`
   - degrees, minutes and seconds: `13°02'31.7"N 80°14'04.0"E` (as shown in Google Maps)
-  - a Google Maps or OpenStreetMap link copied from the address bar. Short `maps.app.goo.gl` links can't be read: open them first and copy the full link or the coordinates.
+  - with labels, in either order: `Lat: 13.04215, Long: 80.23445`
+  - from a GPS unit: `13 02 31.7 N 80 14 04.0 E` or `N13 02.528 E080 14.067`
+  - a location shared from an Android phone (`geo:13.04215,80.23445`)
+  - a Google Maps (including directions) or OpenStreetMap link copied from the address bar. Short `maps.app.goo.gl` links can't be read: open them first and copy the full link or the coordinates.
 
   If the numbers look the wrong way round, a yellow box offers the corrected point: press **Use this**. You can also click the roof on the satellite map, or press the location button when you're standing on site.
 

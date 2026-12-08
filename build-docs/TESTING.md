@@ -42,3 +42,9 @@
 - Failures found: (1) `N13.0827 E80.2707` → null: the first value took the second value's letter → fixed with a letters-first pattern tried first. (2) Two test mistakes corrected: `200, 300` has no decimals so it is an address by design (test now uses `200.5, 300.1`); `91.5, 80.2` swapped is valid, so a hint is right (test now expects it; `95.5, 200.1` checks the no-hint case).
 - Full suite 154/154. `tsc --noEmit` clean.
 - AC6 (browser): new-design form pinned DMS (13.082694, 80.270694) and a Google place link (13.0827, 80.2707) exactly; `80.2707, 13.0827` showed the hint and "Use this" fixed pin + input; new-lead form same; 0 geocode requests in both.
+
+### Fix: coordinate entry, follow-up (2026-12-08)
+- Probe of real-world inputs found gaps: labelled (`Lat: …, Long: …`), Android `geo:`, Google `/dir//lat,lng` links (wrongly "no coordinates"), GPS DMS with spaces or d/m/s letters, trailing comma, `/` and `|` separators → all fixed; 6 new tests incl. "addresses with unit-like letters stay addresses".
+- End-to-end (script against the local server, demo seed account): 8 inputs parsed → `POST /api/designs` → `GET` → saved lat/lng and editor centre compared, editor page 200, design deleted. Found: (1) DMS values lost their 17th digit in storage (≈1e-15°) → DMS now rounded to 8 decimals (~1 mm), result 8/8 exact; (2) server accepted `0, 0` → `createSchema` refine, now HTTP 400. 0 temporary designs left.
+- Test change: three DMS assertions demanded 9 decimals; intended precision is now 8, so they check 7 (±0.05 mm). Full suite 160/160, `tsc` clean.
+- Browser check not possible this session: the connected Chrome ("Browser 2") runs on another computer whose localhost:3000 is a different app; the tab then left the automation group. Client wiring was browser-verified on 2026-12-07.

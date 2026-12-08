@@ -29,3 +29,7 @@ _(one entry per feature commit)_
 - `parseCoordinates` reads decimal, N/S/E/W, DMS and Google/Apple/OSM links locally (exact, offline, worldwide); rejects out-of-range, `0, 0`, bad minutes/seconds.
 - Swapped latitude/longitude → inline "Use this" fix (shared `SwapHint`), in the new-design and new-lead forms.
 - Pins shown to 6 decimals.
+
+## fix coordinate-entry follow-up (2026-12-08)
+- Parser also reads labelled values, Android `geo:` links, Google directions/place paths, GPS-style DMS (spaces or d/m/s), trailing punctuation, `/` and `|` separators.
+- DMS results rounded to 8 decimals so saved == parsed; `/api/designs` rejects `0, 0`.

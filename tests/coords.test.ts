@@ -32,12 +32,12 @@ describe("coordinate entry", () => {
   it("AC1: degrees-minutes-seconds, with plain or typographic marks", () => {
     for (const q of [`13°04'57.7"N 80°16'14.5"E`, `13° 4' 57.7" N, 80° 16' 14.5" E`, "13°04′57.7″N 80°16′14.5″E", "13°04’57.7’’N 80°16’14.5’’E", `N 13°04'57.7" E 80°16'14.5"`]) {
       const r = ok(parseCoordinates(q));
-      expect(r.lat).toBeCloseTo(13 + 4 / 60 + 57.7 / 3600, 9);
-      expect(r.lng).toBeCloseTo(80 + 16 / 60 + 14.5 / 3600, 9);
+      expect(r.lat).toBeCloseTo(13 + 4 / 60 + 57.7 / 3600, 7);
+      expect(r.lng).toBeCloseTo(80 + 16 / 60 + 14.5 / 3600, 7);
       expect(Math.abs(r.lat - CHENNAI.lat)).toBeLessThan(1e-5);
     }
     const dm = ok(parseCoordinates(`13°04.962'N 80°16.242'E`));
-    expect(dm.lat).toBeCloseTo(13 + 4.962 / 60, 9);
+    expect(dm.lat).toBeCloseTo(13 + 4.962 / 60, 7);
   });
 
   it("AC1: southern and western hemispheres by sign or letter", () => {
@@ -97,5 +97,54 @@ describe("coordinate entry", () => {
     expect(err(parseCoordinates("https://maps.app.goo.gl/AbCdEf123")).error).toMatch(/Short map links/);
     expect(err(parseCoordinates("https://www.google.com/maps/place/Chennai")).error).toMatch(/doesn't contain coordinates/);
     expect(err(parseCoordinates("https://www.google.com/maps/@95.5,13.1,10z")).swapHint).toBeUndefined(); // links fix the order
+  });
+});
+
+describe("coordinate entry: real-world inputs", () => {
+  const exact = (q: string) => {
+    const r = parseCoordinates(q);
+    expect([q, r && r.ok && r.lat, r && r.ok && r.lng]).toEqual([q, 13.0827, 80.2707]);
+  };
+  const dms = (q: string) => {
+    const r = parseCoordinates(q);
+    expect([q, r?.ok]).toEqual([q, true]);
+    if (!r?.ok) return;
+    expect(Math.abs(r.lat - 13.0827)).toBeLessThan(1e-4);
+    expect(Math.abs(r.lng - 80.2707)).toBeLessThan(1e-4);
+  };
+
+  it("labelled values, in either order", () => {
+    ["Lat: 13.0827, Long: 80.2707", "lat 13.0827 lng 80.2707", "Latitude: 13.0827 Longitude: 80.2707", "Longitude: 80.2707, Latitude: 13.0827", "LAT=13.0827 LON=80.2707"].forEach(exact);
+    dms(`Lat: 13°04'57.7"N, Long: 80°16'14.5"E`);
+    expect(parseCoordinates("Longitude: 80.2707, Latitude: 13.0827")).toEqual({ ok: true, lat: 13.0827, lng: 80.2707 }); // no swap hint: labels fix the order
+  });
+
+  it("Android geo: links and Google directions/place paths", () => {
+    ["geo:13.0827,80.2707", "geo:13.0827,80.2707?z=19", "https://www.google.com/maps/dir//13.0827,80.2707", "https://www.google.com/maps/search/13.0827,+80.2707", "https://www.google.com/maps/place/13.0827,80.2707"].forEach(exact);
+  });
+
+  it("GPS-style DMS with spaces or unit letters", () => {
+    ["13 04 57.7 N 80 16 14.5 E", "N 13 04 57.7 E 80 16 14.5", "13d 04m 57.7s N, 80d 16m 14.5s E", "13d04m57.7sN 80d16m14.5sE", "N13 04.962 E080 16.242", "13 04.962 N, 80 16.242 E"].forEach(dms);
+    // An upper-case S after a number is still South.
+    const south = parseCoordinates("33.8688 S, 151.2093 E");
+    expect(south?.ok && south.lat).toBeCloseTo(-33.8688, 6);
+  });
+
+  it("trailing punctuation and slash/pipe separators", () => {
+    ["13.0827, 80.2707,", "13.0827, 80.2707.", "13.0827 / 80.2707", "13.0827|80.2707", "13.0827,\n80.2707"].forEach(exact);
+  });
+
+  it("addresses with unit-like letters or label-like words stay addresses", () => {
+    for (const q of ["12m Road, Anna Nagar", "Plot 4d, 2nd Street", "Long Street, Chennai", "Lattice Bridge Road 12"]) expect([q, parseCoordinates(q)]).toEqual([q, null]);
+  });
+});
+
+describe("coordinate entry: saved precision", () => {
+  it("DMS results are rounded to 8 decimals so they survive storage unchanged", () => {
+    const r = parseCoordinates(`13°04'57.7"N 80°16'14.5"E`);
+    expect(r?.ok && [r.lat, r.lng]).toEqual([13.08269444, 80.27069444]);
+    // Plain decimals are never rounded.
+    const d = parseCoordinates("13.082712345678, 80.270712345678");
+    expect(d?.ok && [d.lat, d.lng]).toEqual([13.082712345678, 80.270712345678]);
   });
 });
