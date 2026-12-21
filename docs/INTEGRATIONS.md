@@ -39,7 +39,12 @@ Requests use structured outputs and the server-side refusal fallback (`fallbacks
 
 **Website or landing page.** Each workspace gets a hosted page at `https://YOUR_DOMAIN/p/<org-slug>` with an instant estimate. Add `?utm_source=facebook&utm_campaign=diwali` to attribute ads.
 
-**API** (Facebook Lead Ads via Zapier/Make, IndiaMART/JustDial push, your own site):
+**Facebook & Instagram lead forms (through Wasi).** Wasi holds Meta's Lead Ads permission, so Zeedra stores no Facebook token.
+1. Connect WhatsApp first (Settings → Integrations → WhatsApp). Leads use the same Wasi account.
+2. In **Settings → Integrations → Facebook & Instagram leads**, click **Connect Facebook Pages**. This opens `https://wasi.sirahagents.com/app`; log in and connect your Pages there.
+3. New submissions arrive instantly (Wasi's `lead.received` webhook) and become leads with source Facebook or Instagram. The scheduler (section 5) and the **Import recent leads** button catch up on anything missed. Submissions without a usable phone number are listed on the card with the reason.
+
+**API** (Zapier/Make, IndiaMART/JustDial push, your own site):
 
 ```bash
 curl -X POST https://YOUR_DOMAIN/api/public/leads \
@@ -55,7 +60,7 @@ Accepted fields: `name`*, `phone`*, `email`, `city`, `pincode`, `address`, `segm
 
 ## 5. Scheduler
 
-Time-based automations (visit reminders, re-engagement and quotation expiry) run when something calls:
+Time-based automations (visit reminders, re-engagement and quotation expiry) and the Facebook-leads catch-up run when something calls:
 
 ```
 POST /api/cron/run

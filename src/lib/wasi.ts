@@ -104,6 +104,7 @@ export async function completeConnect(params: { state: string | null; code: stri
       wasiConnectedAt: new Date(),
       wasiAccountNotice: null,
       wasiAccountNoticeAt: null,
+      wasiLeadsCursor: null, // a cursor from another Wasi account would skip leads; de-duplication makes restarting safe
     },
   });
   await audit({ orgId: row.organizationId, userId: row.userId, action: "connect", entity: "whatsapp", meta: { phoneNumber: t.data.phoneNumber ?? null } });
@@ -114,7 +115,7 @@ export async function completeConnect(params: { state: string | null; code: stri
 export async function disconnect(orgId: string, userId: string) {
   await db.organization.update({
     where: { id: orgId },
-    data: { wasiClientId: null, wasiApiKeyEnc: null, wasiWebhookSecretEnc: null, wasiPhoneNumber: null, wasiDisplayName: null, wasiQualityRating: null, wasiStatus: null, wasiConnectedAt: null, wasiAccountNotice: null, wasiAccountNoticeAt: null },
+    data: { wasiClientId: null, wasiApiKeyEnc: null, wasiWebhookSecretEnc: null, wasiPhoneNumber: null, wasiDisplayName: null, wasiQualityRating: null, wasiStatus: null, wasiConnectedAt: null, wasiAccountNotice: null, wasiAccountNoticeAt: null, wasiLeadsCursor: null },
   });
   await audit({ orgId, userId, action: "disconnect", entity: "whatsapp" });
 }

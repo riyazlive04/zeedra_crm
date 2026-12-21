@@ -853,13 +853,13 @@ export function IntegrationsPanel({
   googleStatus,
   wasiConfigured,
   whatsappResult,
-  meta,
+  facebookLeads,
 }: {
   appUrl: string;
   apiKey: string;
   orgSlug: string;
   whatsapp: WhatsAppView;
-  meta: MetaLeadsState;
+  facebookLeads: FacebookLeadsState;
   ai: boolean;
   googleOAuth: boolean;
   googleEmail: string | null;
@@ -887,7 +887,7 @@ export function IntegrationsPanel({
       )}
       <WhatsAppCard whatsapp={whatsapp} configured={wasiConfigured} result={whatsappResult} />
 
-      <MetaLeadsCard appUrl={appUrl} meta={meta} />
+      <FacebookLeadsCard leads={facebookLeads} />
 
       <Card>
         <CardHeader title="Google Calendar" subtitle="Each salesperson connects their own calendar from their profile" icon={<CalendarDays className="h-4 w-4" />} action={status(googleOAuth, "OAuth configured", "Not configured")} />
@@ -949,15 +949,13 @@ export function IntegrationsPanel({
   );
 }
 
-export interface MetaLeadsState {
-  pageId: string | null;
-  pageName: string | null;
+export interface FacebookLeadsState {
+  connected: boolean; // Wasi account connected (the same one as WhatsApp)
   syncedAt: string | null;
   imported: number;
   skipped: { at: string; error: string }[];
 }
 
-/** Facebook & Instagram Lead Ads: connect a Page, then leads arrive by webhook and scheduled sync. */
 const WASI_APP_URL = "https://wasi.sirahagents.com/app";
 const WA_RESULT: Record<string, string> = {
   connected: "WhatsApp is connected.",
@@ -1108,74 +1106,55 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
   );
 }
 
-function MetaLeadsCard({ appUrl, meta }: { appUrl: string; meta: MetaLeadsState }) {
+/** Facebook & Instagram lead forms: Pages are connected in Wasi; leads arrive by webhook and scheduled catch-up. */
+const LEAD_IMPORT_ERROR: Record<string, string> = {
+  reconnect_needed: "Wasi no longer accepts this connection. Reconnect WhatsApp above.",
+  payment_needed: "Your Wasi plan needs payment. Renew it in Wasi.",
+  not_enabled: "Lead forms aren't switched on for your Wasi account yet.",
+  unavailable: "Wasi could not be reached. Try again in a few minutes.",
+};
+
+function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
   const router = useRouter();
   const toast = useToast();
-  const [pageId, setPageId] = useState(meta.pageId ?? "");
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const connected = Boolean(meta.pageId);
+  const [busy, setBusy] = useState(false);
 
-  async function act(action: "connect" | "sync" | "disconnect") {
-    if (action === "disconnect" && !confirm("Disconnect this Facebook Page? New Facebook leads will stop arriving.")) return;
-    setBusy(action);
+  async function importNow() {
+    setBusy(true);
     try {
-      const r = await api<{ pageName?: string; webhook?: boolean; created?: number; fetched?: number; sync?: { created: number; fetched: number } }>("/api/integrations/meta", {
-        body: action === "connect" ? { action, pageId, accessToken: token } : { action },
-      });
-      if (action === "connect") {
-        toast.success(`Connected ${r.pageName}`, `${r.sync?.created ?? 0} new leads imported from the last 30 days.${r.webhook ? "" : " Webhook isn't subscribed, so leads arrive with each scheduled sync."}`);
-        setToken("");
-      } else if (action === "sync") toast.success("Facebook leads synced", `${r.created ?? 0} new of ${r.fetched ?? 0} checked.`);
-      else toast.success("Facebook Page disconnected");
+      const r = await api<{ fetched: number; created: number; skipped: number; error: string | null }>("/api/integrations/facebook-leads", { body: {} });
+      if (r.error) toast.error("Facebook leads", `${r.created} new imported. ${LEAD_IMPORT_ERROR[r.error] ?? ""}`);
+      else toast.success("Facebook leads imported", `${r.created} new of ${r.fetched} checked${r.skipped ? `, ${r.skipped} not imported` : ""}.`);
       router.refresh();
     } catch (e) {
-      toast.error("Facebook Lead Ads", e instanceof Error ? e.message : undefined);
+      toast.error("Facebook leads", e instanceof Error ? e.message : undefined);
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
   return (
     <Card>
-      <CardHeader
-        title="Facebook & Instagram Lead Ads (Meta)"
-        subtitle="Every instant-form submission becomes a lead, assigned and followed up automatically"
-        icon={<Globe className="h-4 w-4" />}
-        action={
-          <Badge tone={connected ? "green" : "slate"}>
-            {connected ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
-            {connected ? meta.pageName ?? "Connected" : "Not connected"}
-          </Badge>
-        }
-      />
+      <CardHeader title="Facebook & Instagram leads" subtitle="Every lead-form submission becomes a lead, assigned and followed up automatically" icon={<Globe className="h-4 w-4" />} />
       <div className="space-y-4 p-5">
-        {connected && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
-            <span>
-              <b>{meta.imported}</b> leads imported
-            </span>
-            <span>Last sync: {meta.syncedAt ? <TimeAgo date={meta.syncedAt} /> : "never"}</span>
-          </div>
-        )}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Facebook Page ID">
-            <input className="input" value={pageId} onChange={(e) => setPageId(e.target.value.trim())} placeholder="e.g. 104512345678901" />
-          </Field>
-          <Field label="Access token" hint={connected ? "Only needed to reconnect or change the Page" : "Page token, or a Page admin's user token with leads_retrieval"}>
-            <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} />
-          </Field>
+        <p className="text-xs leading-relaxed text-slate-600">
+          Your Facebook Pages are connected in Wasi, the same account as WhatsApp. New submissions arrive instantly; anything missed is imported by the scheduler.{" "}
+          <a href={WASI_APP_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-sun-700 hover:underline">
+            Connect Facebook Pages
+          </a>{" "}
+          (opens Wasi in a new tab).
+        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+          <span>
+            <b>{leads.imported}</b> leads imported
+          </span>
+          <span>Last import: {leads.syncedAt ? <TimeAgo date={leads.syncedAt} /> : "never"}</span>
         </div>
-        <div className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
-          <b>Webhook</b> (Meta app → Webhooks → <i>Page</i>): callback URL <code className="rounded bg-white px-1 py-0.5">{appUrl}/api/webhooks/meta-leads</code> · verify token ={" "}
-          <code>META_VERIFY_TOKEN</code> (or <code>WHATSAPP_VERIFY_TOKEN</code>) · subscribe to <i>leadgen</i>. Connecting subscribes your Page automatically. Leads missed by the webhook are pulled by every
-          scheduled sync, so nothing is lost.
-        </div>
-        {meta.skipped.length > 0 && (
+        {leads.skipped.length > 0 && (
           <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">
             <b>Not imported recently</b>
             <ul className="mt-1 list-disc pl-4">
-              {meta.skipped.map((x, i) => (
+              {leads.skipped.map((x, i) => (
                 <li key={i}>
                   <TimeAgo date={x.at} />: {x.error}
                 </li>
@@ -1183,19 +1162,10 @@ function MetaLeadsCard({ appUrl, meta }: { appUrl: string; meta: MetaLeadsState 
             </ul>
           </div>
         )}
-        <div className="flex flex-wrap justify-end gap-2">
-          {connected && (
-            <>
-              <Button onClick={() => act("disconnect")} loading={busy === "disconnect"}>
-                Disconnect
-              </Button>
-              <Button onClick={() => act("sync")} loading={busy === "sync"}>
-                <RefreshCw className="h-4 w-4" /> Sync now
-              </Button>
-            </>
-          )}
-          <Button variant="primary" onClick={() => act("connect")} loading={busy === "connect"} disabled={!pageId || token.length < 20}>
-            {connected ? "Reconnect" : "Connect Page"}
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {!leads.connected && <span className="text-xs text-slate-500">Connect WhatsApp above first.</span>}
+          <Button onClick={importNow} loading={busy} disabled={!leads.connected}>
+            <RefreshCw className="h-4 w-4" /> Import recent leads
           </Button>
         </div>
       </div>

@@ -84,3 +84,7 @@ _(one entry per feature commit)_
 - Wasi errors (validation, unreachable, 401/402) are shown in the editor; the template is kept as not submitted and saving again retries.
 - Migration `20261221040000_wasi_templates` (3 nullable columns on `MessageTemplate`).
 
+## W6 wasi-leads (2026-12-21)
+- Facebook & Instagram lead forms come through Wasi: `lead.received` webhook and `GET /api/v1/leads` catch-up (Settings "Import recent leads" and `/api/cron/run`), de-duplicated per org in `MetaLead`. Cursor in `Organization.wasiLeadsCursor`.
+- Retired the CRM's own Lead Ads: Page connect/sync/disconnect, `/api/webhooks/meta-leads`, the Graph client and the Page token columns. `MetaLead` history kept.
+- Settings: "Facebook & Instagram leads" card links to Wasi to connect Pages.

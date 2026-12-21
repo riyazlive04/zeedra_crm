@@ -42,10 +42,8 @@ model Organization {
   wasiConnectedAt      DateTime?
   wasiAccountNotice    String? // latest account_update event from Meta (shown, never acted on)
   wasiAccountNoticeAt  DateTime?
-  // Meta Lead Ads (Facebook & Instagram): the connected Page and its Page access token
-  metaPageId        String? // one Page per org — enforced when connecting
-  metaPageName      String?
-  metaPageToken     String?
+  wasiLeadsCursor      String? // Wasi's next_since for GET /api/v1/leads; null = start from the oldest lead
+  // Facebook & Instagram lead forms (through Wasi): when the last catch-up import finished
   metaLeadsSyncedAt DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -72,8 +70,6 @@ model Organization {
   flowRuns      FlowRun[]
   broadcasts    Broadcast[]
   agreements    Agreement[]
-
-  @@index([metaPageId])
 }
 
 enum Role {
@@ -558,9 +554,11 @@ model Agreement {
   @@index([organizationId, quotationId, createdAt])
 }
 
-/// One Meta Lead Ads submission (Facebook / Instagram instant form), recorded once per org so a
-/// lead that arrives by webhook and again by sync is never created twice. `leadId` is null when
-/// the submission could not become a lead (e.g. no phone number); `error` says why.
+/// One Facebook / Instagram lead-form submission, recorded once per org so a lead that arrives by
+/// webhook and again by catch-up is never created twice. Rows from before W6 came from the CRM's own
+/// Lead Ads integration; since W6 they come through Wasi (leadgenId = Meta's leadgen id, or
+/// "wasi:<Wasi lead id>" when Wasi gives none; pageId = ""). `leadId` is null when the submission
+/// could not become a lead (e.g. no phone number); `error` says why.
 model MetaLead {
   id             String   @id @default(cuid())
   organizationId String
@@ -572,7 +570,7 @@ model MetaLead {
   campaignName   String?
   platform       String? // fb | ig
   submittedAt    DateTime
-  fields         Json // [{ name, values }] exactly as Meta sent them
+  fields         Json // [{ name, values }] — the form answers
   leadId         String?
   error          String?
   createdAt      DateTime @default(now())

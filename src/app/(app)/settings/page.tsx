@@ -97,9 +97,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           {tab === "templates" && <TemplatesPanel templates={await db.messageTemplate.findMany({ where: { organizationId: session.orgId }, orderBy: { name: "asc" } })} wasi={org.wasiStatus} />}
           {tab === "integrations" && (
             <IntegrationsPanel
-              meta={{
-                pageId: org.metaPageId,
-                pageName: org.metaPageName,
+              facebookLeads={{
+                connected: Boolean(org.wasiApiKeyEnc),
                 syncedAt: org.metaLeadsSyncedAt?.toISOString() ?? null,
                 imported: await db.metaLead.count({ where: { organizationId: org.id, leadId: { not: null } } }),
                 skipped: (

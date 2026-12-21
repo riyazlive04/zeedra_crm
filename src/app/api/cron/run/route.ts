@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import crypto from "node:crypto";
 import { runScheduledAutomations } from "@/lib/automation/engine";
 import { runNurture } from "@/lib/nurture/engine";
-import { syncAllMetaLeads } from "@/lib/services/meta-leads";
+import { importAllWasiLeads } from "@/lib/services/wasi-leads";
 import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -23,11 +23,11 @@ async function handler(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const started = Date.now();
   const summary = await runScheduledAutomations();
-  const meta = await syncAllMetaLeads();
+  const leads = await importAllWasiLeads();
   const nurture = await runNurture();
   // Wasi redelivers for about 3 hours (1 min … 2 h backoff), so a week of processed event ids is plenty.
   await db.processedWasiEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 24 * 3600_000) } } });
-  return NextResponse.json({ ok: true, ...summary, ...meta, ...nurture, ms: Date.now() - started });
+  return NextResponse.json({ ok: true, ...summary, ...leads, ...nurture, ms: Date.now() - started });
 }
 
 export { handler as GET, handler as POST };

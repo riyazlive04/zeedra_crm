@@ -117,3 +117,8 @@
 - Failures found: one test bug (two sends reused one provider id, which hit the unique constraint). The code was not changed.
 - CRM 252/252 (17 files). `tsc` clean. `next build` OK (warnings as before: jose Edge, workspace root in a worktree).
 
+### W6 wasi-leads (2026-12-21)
+- New `tests/wasi-leads.test.ts` (16), named `W6 AC<n>`. AC1 (through the signed webhook route): one lead with mapped fields and activity; replay and changed-envelope redelivery create nothing; no phone → stored with reason; name/phone from answers, Instagram source; malformed → 400; failure → 500, claim released, redelivery creates. AC2: pages c1 → c2 → null, stores `c2`, next run resumes there; de-dup against webhook leads and by phone; 401/402 flip status and keep cursor; network error mid-run keeps the last page's cursor; 403 not_enabled; scheduler only connected orgs, one failing org doesn't stop others. AC3: schema has no `metaPage*`, migration drops them and keeps `MetaLead`; old routes/service gone, no source references.
+- `tests/meta-leads.test.ts` kept unchanged: it covers `mapMetaFields`, which W6 reuses.
+- `tests/wasi-webhook.test.ts` AC5: `lead.received` removed from the "acknowledged, not recorded" list. The test was wrong after W6, which handles that event; W6's AC1 tests cover it.
+- CRM 234/234 (17 files). `tsc` clean. `next build` passes.

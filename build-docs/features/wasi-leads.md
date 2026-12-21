@@ -29,3 +29,18 @@ Facebook and Instagram lead-form submissions arrive through Wasi, which holds Me
 - AC1: `lead.received` creates one lead with the mapped fields; a replay creates nothing.
 - AC2: Backfill pages through `next_since` until null and stores the cursor.
 - AC3: After the switch, the CRM holds no Meta Page token and the old webhook route is gone.
+
+## As built (2026-12-21)
+- Wasi's lead shape (developers page): `id`, `source` (`fb_lead_ads`|`ig_lead_ads`), `leadgen_id`, `form_name`, `ad_name`, `campaign_name`, `name`, `phone`, `email`, `answers` {key: value}, `contact_id`, `created_time`; `lead.received` sends it as `data.lead` (+ `waba_id`, `enqueued_at`). No Page or form id.
+- `src/lib/services/wasi-leads.ts`:
+  - `ingestWasiLead`: `answers` → `[{name, values}]` → `mapMetaFields`; Wasi's top-level name/phone/email win over the mapped answers. Claims a `MetaLead` row (unique per org + `leadgenId`) before `createLead`; a failure deletes the claim so the redelivery retries. No phone (or one `createLead` rejects) → row kept with `error`, no lead. `ig_lead_ads` → source `INSTAGRAM`, else `FACEBOOK` (as the old integration did).
+  - De-dup key `leadgenId` = Meta's `leadgen_id`, else `wasi:<id>`: Meta's id also matches rows the old integration recorded. `createLead` still matches by phone.
+  - `importWasiLeads`: `GET /api/v1/leads?limit=100&since=<cursor>`, up to 20 pages a run. Saves each non-null `next_since` in `Organization.wasiLeadsCursor` after its page. When Wasi answers `next_since: null`, the last cursor is kept (null would restart from the oldest lead). 401/402 → `wasiStatus` reconnect_needed/payment_needed; 403 → `not_enabled`; network or bad response → `unavailable`. The cursor is unchanged in all of these. `metaLeadsSyncedAt` = last error-free run.
+  - `importAllWasiLeads`: every org with `wasiStatus = "connected"`, from `/api/cron/run`.
+- Webhook: `case "lead.received"` in `src/app/api/webhooks/wasi/[orgId]/route.ts`; malformed `data.lead` → 400.
+- `POST /api/integrations/facebook-leads` (`settings:manage`): "Import recent leads". 400 when no Wasi account is connected.
+- Settings: `FacebookLeadsCard` (link "Connect Facebook Pages" → `https://wasi.sirahagents.com/app`, new tab; count imported; last import; 5 recent skips with reasons; import button).
+- Cursor cleared on Wasi connect and disconnect (`src/lib/wasi.ts`), since another Wasi account's cursor could skip leads.
+- Retired: `src/lib/services/meta-leads.ts`, `/api/webhooks/meta-leads`, `/api/integrations/meta`, `MetaLeadsCard`, `metaPageId`/`metaPageName`/`metaPageToken` (+ index). `MetaLead` history and `metaLeadsSyncedAt` kept. Migration `20261221050000_wasi_leads`.
+- **Changed from the design:** no backfill on connect. The scheduler or the Settings button catches up.
+- **Unverified Wasi behaviour:** what `since` means (opaque cursor, or a time); whether `leadgen_id` is always present; whether a 400 can come back for a stale cursor. A cursor Wasi rejects would need a manual reset (`wasiLeadsCursor = null`).

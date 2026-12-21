@@ -40,12 +40,17 @@ SQLite is for local development only. It does not work on Vercel.
 - Production uses `prisma/migrations` (PostgreSQL) via `prisma migrate deploy`.
 - After changing `schema.prisma`, run `npm run db:postgres && npx prisma migrate dev --name <change>` against a Postgres dev database, then `npm run db:sqlite` to switch back to local dev.
 
+## Go-live: Facebook leads move to Wasi
+
+This release removes the CRM's own Facebook Lead Ads connection (Page token, `/api/webhooks/meta-leads`) and the Page columns. **Before deploying it, every tenant that used Facebook Lead Ads must connect their Pages in Wasi** (`https://wasi.sirahagents.com/app`). Otherwise their leads stop arriving. After deploying, the first catch-up imports what Wasi holds; submissions already imported are skipped.
+
 ## Post-deploy checklist
 
 - [ ] `GET /api/health` returns `{"status":"ok","db":"up"}`
 - [ ] Register the first workspace at `/register`, then invite the team (Settings → Team)
 - [ ] Settings → Pricing: your tariff, price slabs, state subsidy and panel/inverter brands
 - [ ] Settings → Integrations: WhatsApp, the API key for ad platforms, and the landing-page link
+- [ ] Facebook & Instagram leads: each tenant connects their Facebook Pages in Wasi (Settings → Integrations → **Connect Facebook Pages**, `https://wasi.sirahagents.com/app`)
 - [ ] Each salesperson connects Google Calendar from their profile
 - [ ] The scheduler is calling `/api/cron/run` (check the "Ran N times" counter on reminder automations)
 - [ ] Back up Postgres daily (e.g. `pg_dump` cron, or managed backups)

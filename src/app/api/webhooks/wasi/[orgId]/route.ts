@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { open } from "@/lib/secret-box";
 import { fromWasi, processWaChange } from "@/lib/whatsapp-inbound";
 import { applyTemplateStatus } from "@/lib/wasi-templates";
+import { ingestWasiLead, wasiLeadSchema } from "@/lib/services/wasi-leads";
 
 export const dynamic = "force-dynamic";
 
@@ -78,8 +79,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
       case "message_template_status_update":
         await applyTemplateStatus(orgId, data);
         break;
+      case "lead.received": {
+        const lead = wasiLeadSchema.safeParse(data.lead);
+        if (!lead.success) {
+          console.error("[wasi] malformed event", event, orgId);
+          return json(400, { error: "Malformed event data" });
+        }
+        await ingestWasiLead(orgId, lead.data);
+        break;
+      }
       default:
-        // message_template_status_update (W5), lead.received (W6) and anything new: acknowledged, not recorded.
+        // Anything new: acknowledged, not recorded.
         console.info("[wasi] event not handled", event);
         return json(200, { ok: true, ignored: true });
     }

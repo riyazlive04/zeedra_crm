@@ -4,7 +4,7 @@
 
 Zeedra Solar runs the whole rooftop-solar sales cycle for Indian EPCs, from the first enquiry to the PM Surya Ghar subsidy credit:
 
-- **Every lead, every channel.** Website landing page, API (Facebook Lead Ads, IndiaMART, JustDial), WhatsApp inbound and CSV import. Duplicates are merged and new leads are auto-assigned round-robin.
+- **Every lead, every channel.** Website landing page, Facebook & Instagram lead forms (through Wasi), API (IndiaMART, JustDial, Zapier), WhatsApp inbound and CSV import. Duplicates are merged and new leads are auto-assigned round-robin.
 - **Two-stage qualification.** *Basic* (EB bill and property ownership, plus roof checks) and *Sales* (site-visit readiness, installation timeline, finance), producing an explainable Hot / Warm / Cold score with the next best action.
 - **EB bill → system in seconds.** kWp, panels, inverter, roof area, cost with GST, PM Surya Ghar subsidy, savings, payback and EMI. Snap the bill and **AI reads it**.
 - **Finance built in.** When money is the objection, the loan route is tracked (docs → applied → sanctioned) and the customer sees EMI against monthly savings.
