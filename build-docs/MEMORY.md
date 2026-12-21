@@ -60,5 +60,7 @@
 ## Known issues
 - `next build` prints "Compiled with warnings": `jose` (imported by `src/lib/session.ts` in the middleware) references `CompressionStream`, which Edge doesn't support. This predates the Wasi work; the build succeeds.
 - "Meta approved" template badge only checks that a name was typed; variables map by position in the body. Fixed by F5.
-- 2026-12-07: `git push` to riyazlive04/zeedra_crm fails with 403 for user Jesheeba; feature commits stay local until access is granted.
+- 2026-12-07: `git push` to riyazlive04/zeedra_crm fails with 403 for user Jesheeba; feature commits stay local until access is granted. Resolved 2026-12-21: Jesheeba has write access.
+- 2026-12-21 production incident: `20261221050000_wasi_leads` failed on Neon (42704, `Organization_metaPageId_idx` never existed in prod) → P3009 blocked every deploy while the old code ran on the new schema. Fixed by running the migration's SQL with `IF EXISTS` in Neon and setting its `finished_at`; redeploy then applied the rest. Prod schema can differ from migration history: write drops with `IF EXISTS`. Pre-WASI copy kept as Neon branch `backup-before-wasi`.
+- Production deploys = push to `main` (Vercel Git integration, `vercel-build` runs `prisma migrate deploy` first). The GitHub `docker` CI job always fails (no DATABASE_URL in CI); it does not gate Vercel.
 - Shadows on the 2D map are projected onto every zone-height plane and are not clipped to roof outlines.
