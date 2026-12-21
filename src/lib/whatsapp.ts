@@ -3,7 +3,6 @@ import crypto from "node:crypto";
 import { db } from "./db";
 import { renderTemplate, templateVariables } from "./text";
 import { logActivity } from "./activity";
-import { wasiPost } from "./wasi";
 
 const GRAPH = `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v23.0"}`;
 
@@ -42,19 +41,8 @@ async function sendViaGraph(phoneNumberId: string, token: string, payload: objec
   }
 }
 
-/** Through WASI, which holds the tenant's token. */
-async function sendViaWasi(orgId: string, messageId: string, payload: object): Promise<SendOutcome> {
-  try {
-    const r = await wasiPost<{ providerId?: string }>(`/v1/tenants/${encodeURIComponent(orgId)}/messages`, payload, { "idempotency-key": messageId });
-    if (r.ok && r.data.providerId) return { providerId: r.data.providerId };
-    return { error: r.data.error ?? `WhatsApp service answered HTTP ${r.status}`, code: r.data.code };
-  } catch (e) {
-    return { error: `WhatsApp service unavailable: ${e instanceof Error ? e.message : "network error"}` };
-  }
-}
-
 /**
- * Sends a WhatsApp message via the Meta Cloud API, through WASI or (legacy) the organisation's own token.
+ * Sends a WhatsApp message via the Meta Cloud API with the organisation's own token (legacy; replaced by Wasi in W4).
  * - If the template has an approved Meta template name, sends a template message (works outside the 24h window).
  * - Otherwise sends a free-form text (valid inside the 24h customer-service window).
  * - If the tenant has not connected WhatsApp, the message is recorded as SIMULATED with a wa.me link.
@@ -77,7 +65,7 @@ export async function sendWhatsApp(opts: {
 }): Promise<SendResult> {
   const org = await db.organization.findUniqueOrThrow({
     where: { id: opts.orgId },
-    select: { waProvider: true, waPhoneNumberId: true, waAccessToken: true },
+    select: { waPhoneNumberId: true, waAccessToken: true },
   });
 
   let body = opts.body ?? "";
@@ -122,8 +110,7 @@ export async function sendWhatsApp(opts: {
   let error: string | undefined;
   let providerId: string | undefined;
 
-  const usesWasi = org.waProvider === "WASI";
-  if (usesWasi || (org.waPhoneNumberId && org.waAccessToken)) {
+  if (org.waPhoneNumberId && org.waAccessToken) {
     const payload = metaTemplate
       ? {
           to: opts.phone,
@@ -147,8 +134,7 @@ export async function sendWhatsApp(opts: {
             },
           }
         : { to: opts.phone, type: "text", text: { preview_url: true, body } };
-    // The CRM message id is WASI's Idempotency-Key, so a retried request can never send twice.
-    const r = usesWasi ? await sendViaWasi(opts.orgId, msg.id, payload) : await sendViaGraph(org.waPhoneNumberId!, org.waAccessToken!, payload);
+    const r = await sendViaGraph(org.waPhoneNumberId, org.waAccessToken, payload);
     status = r.providerId ? "SENT" : "FAILED";
     providerId = r.providerId;
     error = r.code === 131047 ? "Outside the 24-hour window. Please use an approved Meta template for this message." : r.error;

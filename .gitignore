@@ -19,12 +19,3 @@ npm-debug.log*
 docs/user-guides/._tmp-*.html
 
 /.next-verify/
-
-# WASI service
-services/wasi/.env
-services/wasi/.env.*
-!services/wasi/.env.example
-services/wasi/.next/
-services/wasi/src/generated/
-services/wasi/prisma/*.db
-services/wasi/prisma/*.db-journal

@@ -4,7 +4,6 @@
 // use different names) and wires a direct, non-pooled URL for migrations when one is available —
 // migrations cannot run through a transaction-mode pooler (Neon, Supabase, PgBouncer).
 import fs from "node:fs";
-import path from "node:path";
 
 const provider = process.argv[2];
 if (!["postgresql", "sqlite"].includes(provider)) {
@@ -36,8 +35,7 @@ if (provider === "postgresql") {
   }
 }
 
-// Optional 2nd argument: another schema (e.g. services/wasi uses `prisma/schema.prisma` relative to its folder).
-const file = process.argv[3] ? path.resolve(process.argv[3]) : new URL("../prisma/schema.prisma", import.meta.url);
+const file = new URL("../prisma/schema.prisma", import.meta.url);
 const src = fs.readFileSync(file, "utf8");
 const datasource = [
   "datasource db {",

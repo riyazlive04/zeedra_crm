@@ -77,3 +77,12 @@
 - First run: 1 failure, caused by the test. Its stub returned the same message id for 3 sends, which the unique `providerId` rejected. Meta never reuses ids, so the stub now returns a unique id per call; the code was unchanged.
 - Regression: CRM 182/182; WASI 57/57 after moving the validator into `send-schema.ts`; both `tsc` clean; CRM `next build` passes. The first build printed "Compiled with warnings" once, and a second build did not reproduce it.
 - **Live check on Meta's test number not done yet.** It needs the Meta app's test token and IDs, and a public HTTPS URL for replies.
+
+### W1 wasi-cleanup (2026-12-21)
+- Gateway removed. `tests/wasi-send.test.ts` (gateway contract) and `tests/wasi-connection.test.ts` (old route) are replaced by:
+  - `whatsapp-inbound.test.ts` (5): pipeline scenarios unchanged, now calling `processWaChange` directly, plus the connection helper and the Settings 409.
+  - `whatsapp-send.test.ts` (3): legacy send, the 131047 message, simulated.
+  - `secret-box.test.ts` (6): AC2 round-trip, fresh IV, tamper, truncated tag, wrong key, missing or short key.
+- All passed on the first run. CRM 174/174.
+- `tsc` first failed only on stale `.next/types` from an earlier build that pointed at the deleted route; a rebuild regenerated them and `tsc` is clean. A clean `next build` passes.
+- AC1: config files identical to before the gateway work (`git diff ce1854b~1` empty for `.gitignore`, `tsconfig.json`, `.dockerignore`, `set-db-provider.mjs` and `ci.yml`); no references to `services/wasi`, `WASI_API_KEY` or `WASI_SIGNING_SECRET` remain in code or config.

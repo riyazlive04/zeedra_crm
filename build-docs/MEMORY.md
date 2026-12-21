@@ -12,6 +12,12 @@
 - 2026-12-21: Send path built before F2 so the full CRM ↔ WhatsApp round trip can be proven on Meta's test number. The test-number connection is registered by a script and is not a tenant feature.
 - 2026-12-21: CRM `Organization.waProvider` is `NONE` | `WASI`. "Legacy" means `NONE` with a saved token, so there are no extra states. Saving the legacy form is refused while the org is on WASI.
 
+- 2026-12-21: **Superseded:** Wasi already exists as a live gateway (`https://wasi.sirahagents.com`, handover `wasi_handover_integration.md`). The CRM must not build a gateway or hold Meta tokens; the `services/wasi` work (commits ce1854b, 8448cca) is to be removed and the CRM side reworked to Wasi's partner API. Confirmed by user.
+- 2026-12-21: Requirement: the tenant must never need to switch between the CRM and Wasi. Wasi's API already covers everything after connecting. Connect, billing, Facebook Pages and disconnect still go through Wasi pages; seamless versions need Wasi changes (requests drafted for the Wasi session).
+
+- 2026-12-21: Zeedra-on-Wasi decisions: remove the gateway (W1); retire the CRM's own Facebook Lead Ads for Wasi's leads (W6); **remove paste-a-token WhatsApp mode now** (W4), since Zeedra holds no Meta tokens; **process Wasi webhooks before answering 200**, so a failure makes Wasi retry; the handover lives at `build-docs/wasi-handover.md`.
+- Open, for the Wasi session: partner account creation; partner billing; Embedded Signup from Zeedra's domain; Facebook Pages in the partner flow; a revoke endpoint; per-key rate limits; Wasi `id` in `message.status`; media download.
+
 ## Constraints and conventions
 - Typed coordinates go through `src/lib/coords.ts` only. Plain numbers need a decimal point (else they're an address, e.g. "12, 45"); letters must be on both values or neither. Swap hints only for plain numbers (letters/links fix the order) and use India's bounding box.
 - TOF reference plane = tilt |latitude|, facing the equator (not a searched optimum); TSRF = TOF × solar access. Shade-free 9–3 is checked on the 12 simulated mid-month days. Horizon profile = worst module per 15° azimuth bin.
@@ -29,12 +35,9 @@
 ## Open questions
 - Should TSRF be persisted on Design for the designs list / proposals? (Needs a migration; deferred.)
 
-- WASI hosting: same host as the CRM (Docker VPS / Vercel)? It needs a public HTTPS domain before F2.
-- Legacy direct-token mode: keep it for Zeedra's own number until App Review passes, then remove it (proposed)?
-- Inbound media is kept only as long as Meta keeps it; permanent storage needs S3/R2 (not chosen).
-- Coexistence (F8): build it, or leave it for later?
 
 ## Known issues
+- `next build` prints "Compiled with warnings": `jose` (imported by `src/lib/session.ts` in the middleware) references `CompressionStream`, which Edge doesn't support. This predates the Wasi work; the build succeeds.
 - WhatsApp webhook `verifyMetaSignature` accepts unsigned requests when `WHATSAPP_APP_SECRET` is empty (it is empty in local `.env`). Fixed for WASI in F1; the legacy route still needs `WHATSAPP_APP_SECRET` set in production.
 - "Meta approved" template badge only checks that a name was typed; variables map by position in the body. Fixed by F5.
 - 2026-12-07: `git push` to riyazlive04/zeedra_crm fails with 403 for user Jesheeba; feature commits stay local until access is granted.

@@ -55,3 +55,9 @@ _(one entry per feature commit)_
 ## CRM F4 wasi-messaging, CRM side (2026-12-21)
 - `sendWhatsApp` sends through WASI for WASI organisations (signed, idempotent); legacy direct and simulated modes unchanged.
 - WASI's send validator moved to `services/wasi/src/lib/send-schema.ts`, with a cross-app contract test.
+
+## W1 wasi-cleanup (2026-12-21)
+- Removed the self-built `services/wasi` gateway, its CI job and deployment notes, plus the CRM's code for its protocol (`src/lib/wasi.ts`, the old `/api/webhooks/wasi`, the WASI send branch). Wasi (wasi.sirahagents.com) is the gateway; see `build-docs/wasi-handover.md`.
+- New settings in `.env.example`: `WASI_URL`, `WASI_PARTNER_ID`, `WASI_PARTNER_SECRET`, `WASI_REDIRECT_URI`, `DATA_ENCRYPTION_KEY`.
+- `src/lib/secret-box.ts`: AES-256-GCM for per-tenant secrets.
+- Plan replaced by "Zeedra on Wasi" (W1–W6); handover moved to `build-docs/wasi-handover.md`.
