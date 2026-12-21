@@ -33,7 +33,10 @@
   - 401/402: the org's status flips, the row stays pending and no attempt is used.
   - Display: only JPEG/PNG/WebP are shown inline; everything else downloads as an attachment with `nosniff` and a sandbox CSP.
   - Access: the media route needs `whatsapp:send` plus the user's org and lead scope.
-  - Open with Wasi: confirm that media is never served through a redirect. Zeedra uses `redirect:"error"`.
+  - Wasi confirmed (2026-12-21, answer to build-docs/wasi-question-media-redirect-2026-12-21.md): the media endpoint never redirects; any change will be announced in advance; keep `redirect:"error"`.
+  - Every 200 carries an exact Content-Length (Zeedra refuses over 10 MB before reading), the Content-Type from WhatsApp, an attachment Content-Disposition and `no-store`.
+  - Errors: 404 `message_not_found`/`media_not_found`, 410 `media_expired`, 502 `media_download_failed`.
+  - WhatsApp limits: images 5 MB, video 16 MB, documents 100 MB. So only large documents and videos over 10 MB stay with Wasi and are streamed when opened.
 - Open, for the Wasi session (sent as build-docs/wasi-requests.md, 2026-12-21; also lists undocumented-behaviour questions and an idempotency key for sends): partner account creation; partner billing; Embedded Signup from Zeedra's domain; Facebook Pages in the partner flow; a revoke endpoint; per-key rate limits; Wasi `id` in `message.status`; media download.
 
 ## Constraints and conventions
