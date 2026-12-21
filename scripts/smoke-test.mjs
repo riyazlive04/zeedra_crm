@@ -6,7 +6,6 @@
  */
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
 const CRON_SECRET = process.env.CRON_SECRET ?? "change-me-cron-secret";
-const VERIFY_TOKEN = process.env.WHATSAPP_VERIFY_TOKEN ?? "change-me-verify-token";
 const PW = "Demo@12345";
 
 let pass = 0;
@@ -247,9 +246,8 @@ async function main() {
   const cron2 = await anon.req("/api/cron/run", { method: "POST", headers: { Authorization: `Bearer ${CRON_SECRET}` } });
   check("cron is idempotent (no duplicate reminders)", cron2.status === 200 && cron2.data.reminders === 0 && cron2.data.noResponse === 0, cron2.data);
 
-  const verify = await anon.req(`/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=${VERIFY_TOKEN}&hub.challenge=12345`, { raw: true });
-  check("WhatsApp webhook verification handshake", verify.status === 200 && verify.data === "12345", verify.data);
-  check("WhatsApp webhook rejects bad verify token", (await anon.req("/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=bad&hub.challenge=1", { raw: true })).status === 403);
+  const wasiHook = await anon.req("/api/webhooks/wasi/not-a-tenant", { method: "POST", body: { event: "message.received", data: {} } });
+  check("Wasi webhook: unknown organisation → 404", wasiHook.status === 404, wasiHook.data);
 
   section("Bulk import / export, templates & automations admin");
   const fd = new FormData();

@@ -70,3 +70,9 @@ _(one entry per feature commit)_
 ## W3 wasi-webhook (2026-12-21)
 - `POST /api/webhooks/wasi/{orgId}`: signed (per-tenant HMAC), de-duplicated, processed before answering 200. Customer messages and delivery ticks go through the shared inbound pipeline.
 - Wasi `account_update` notices are stored (`wasiAccountNotice`, `wasiAccountNoticeAt`) and shown in Settings.
+
+## W4 wasi-send (2026-12-21)
+- All WhatsApp sends (manual, automations, nurture, broadcasts, quotations) go through the tenant's Wasi key: text, templates with named params, reply buttons. 201 → SENT with the wamid, 202 → QUEUED.
+- Cancelled key / unpaid plan flip the org to `reconnect_needed` / `payment_needed`; later sends fail with the reason without calling Wasi. 429 retried once; sends paced to 4/s per server instance.
+- Paste-a-token mode removed: Graph send, `/api/webhooks/whatsapp`, Settings manual form, `waPhoneNumberId/waAccessToken/waBusinessId` (migration `20261221030000_wasi_send`), `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET`. New `WhatsAppMessage.wasiMessageId`.
+- Docs (DEPLOYMENT, INTEGRATIONS), CI env, smoke test and "Cloud API" wording updated for Wasi.

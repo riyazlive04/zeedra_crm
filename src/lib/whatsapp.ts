@@ -1,16 +1,14 @@
 import "server-only";
-import crypto from "node:crypto";
 import { db } from "./db";
 import { renderTemplate, templateVariables } from "./text";
 import { logActivity } from "./activity";
-
-const GRAPH = `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v23.0"}`;
+import { WasiKeyError, statusFromHttp, wasiRequest } from "./wasi";
 
 export interface SendResult {
   id: string;
   status: string;
   error?: string;
-  /** Click-to-chat link — used as a manual fallback when the Cloud API is not configured. */
+  /** Click-to-chat link: a manual fallback when the message wasn't (or couldn't be) sent through Wasi. */
   waLink: string;
 }
 
@@ -18,34 +16,80 @@ export function waLink(phone: string, body: string) {
   return `https://wa.me/${phone}?text=${encodeURIComponent(body)}`;
 }
 
-interface SendOutcome {
-  providerId?: string;
-  error?: string;
-  code?: number | string;
+const RECONNECT = "WhatsApp needs to be reconnected. Reconnect it in Settings → Integrations.";
+const PAYMENT = "Your WhatsApp plan needs payment. Pay it in your WhatsApp service account, then try again.";
+const WINDOW_CLOSED = "Outside the 24-hour window. Please use an approved Meta template for this message.";
+const BUSY = "WhatsApp is busy. Try again shortly.";
+const UNREACHABLE = "The WhatsApp service could not be reached.";
+const MAX_RETRY_WAIT_MS = 10_000;
+
+// Wasi allows 300 requests/min per IP, shared by every tenant: at most 4 sends a second.
+// Module-level, so the limit holds per server instance, not across instances.
+const PACE_MS = 250;
+let nextSlot = 0;
+function paceSlot(): Promise<void> {
+  const now = Date.now();
+  const at = Math.max(now, nextSlot);
+  nextSlot = at + PACE_MS;
+  return at > now ? new Promise((r) => setTimeout(r, at - now)) : Promise.resolve();
 }
 
-/** Legacy direct mode: the organisation's own token, straight to Meta. */
-async function sendViaGraph(phoneNumberId: string, token: string, payload: object): Promise<SendOutcome> {
-  try {
-    const res = await fetch(`${GRAPH}/${phoneNumberId}/messages`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ messaging_product: "whatsapp", ...payload }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    const json = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message?: string; code?: number } };
-    if (res.ok && json.messages?.[0]?.id) return { providerId: json.messages[0].id };
-    return { error: json.error?.message ?? `HTTP ${res.status}`, code: json.error?.code };
-  } catch (e) {
-    return { error: e instanceof Error ? e.message : "Network error" };
+/** X-RateLimit-Reset (format undocumented): epoch seconds when > 1e9, otherwise seconds to wait. Null when unusable. */
+function resetWaitMs(header: string | null): number | null {
+  const n = Number(header);
+  if (header === null || header.trim() === "" || !Number.isFinite(n) || n < 0) return null;
+  return Math.max(0, n > 1e9 ? n * 1000 - Date.now() : n * 1000);
+}
+
+type OrgFlag = "reconnect_needed" | "payment_needed";
+interface Outcome {
+  status: "SENT" | "QUEUED" | "FAILED" | "SIMULATED";
+  providerId?: string;
+  wasiMessageId?: string;
+  error?: string;
+  orgFlag?: OrgFlag;
+}
+const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+
+/** POST /api/v1/messages with the tenant's own key (handover §6). Never resends a message Wasi accepted. */
+async function sendViaWasi(orgId: string, payload: object): Promise<Outcome> {
+  for (let attempt = 0; ; attempt++) {
+    await paceSlot();
+    let r: Awaited<ReturnType<typeof wasiRequest>>;
+    try {
+      r = await wasiRequest(orgId, "POST", "/api/v1/messages", payload);
+    } catch (e) {
+      if (e instanceof WasiKeyError) return { status: "FAILED", error: RECONNECT, orgFlag: "reconnect_needed" };
+      return { status: "FAILED", error: UNREACHABLE };
+    }
+    const data = (r.data ?? {}) as { id?: unknown; status?: unknown; meta_message_id?: unknown; error?: { code?: unknown; message?: unknown } };
+    if (r.ok) {
+      // 201 = sent (meta_message_id matches status webhooks); 202 = queued by Wasi, it sends it later.
+      const queued = r.status === 202 || data.status === "pending";
+      return { status: queued ? "QUEUED" : "SENT", providerId: str(data.meta_message_id), wasiMessageId: str(data.id) };
+    }
+    if (r.status === 429) {
+      const wait = resetWaitMs(r.headers.get("x-ratelimit-reset"));
+      if (attempt === 0 && wait !== null && wait <= MAX_RETRY_WAIT_MS) {
+        await new Promise((res) => setTimeout(res, wait));
+        continue;
+      }
+      return { status: "FAILED", error: BUSY };
+    }
+    const code = str(data.error?.code);
+    const flag = statusFromHttp(r.status) ?? (r.status === 409 && code === "whatsapp_not_connected" ? "reconnect_needed" : null);
+    if (flag) return { status: "FAILED", error: flag === "payment_needed" ? PAYMENT : RECONNECT, orgFlag: flag };
+    if (code === "session_window_closed") return { status: "FAILED", error: WINDOW_CLOSED };
+    return { status: "FAILED", error: str(data.error?.message)?.slice(0, 500) ?? `WhatsApp send failed (HTTP ${r.status}).` };
   }
 }
 
 /**
- * Sends a WhatsApp message via the Meta Cloud API with the organisation's own token (legacy; replaced by Wasi in W4).
+ * Sends a WhatsApp message through the organisation's Wasi connection.
  * - If the template has an approved Meta template name, sends a template message (works outside the 24h window).
- * - Otherwise sends a free-form text (valid inside the 24h customer-service window).
- * - If the tenant has not connected WhatsApp, the message is recorded as SIMULATED with a wa.me link.
+ * - Otherwise sends free text, or reply buttons (valid inside the 24h customer-service window).
+ * - Connection cancelled or unpaid: FAILED with the reason, without calling Wasi.
+ * - Never connected: recorded as SIMULATED with a wa.me link.
  */
 export async function sendWhatsApp(opts: {
   orgId: string;
@@ -63,13 +107,10 @@ export async function sendWhatsApp(opts: {
   flowNodeId?: string | null;
   broadcastId?: string | null;
 }): Promise<SendResult> {
-  const org = await db.organization.findUniqueOrThrow({
-    where: { id: opts.orgId },
-    select: { waPhoneNumberId: true, waAccessToken: true },
-  });
+  const org = await db.organization.findUniqueOrThrow({ where: { id: opts.orgId }, select: { wasiStatus: true } });
 
   let body = opts.body ?? "";
-  let metaTemplate: { name: string; language: string; params: string[] } | null = null;
+  let metaTemplate: { name: string; params: Record<string, string> } | null = null;
   if (opts.templateKey) {
     const t = await db.messageTemplate.findUnique({
       where: { organizationId_key: { organizationId: opts.orgId, key: opts.templateKey } },
@@ -79,8 +120,8 @@ export async function sendWhatsApp(opts: {
     if (t.metaTemplateName) {
       metaTemplate = {
         name: t.metaTemplateName,
-        language: t.language,
-        params: templateVariables(t.body).map((v) => String(opts.vars?.[v] ?? "-")),
+        // Wasi needs every named parameter, none empty.
+        params: Object.fromEntries(templateVariables(t.body).map((v) => [v, String(opts.vars?.[v] ?? "").trim() || "-"])),
       };
     }
   }
@@ -106,41 +147,24 @@ export async function sendWhatsApp(opts: {
     },
   });
 
-  let status = "SIMULATED";
-  let error: string | undefined;
-  let providerId: string | undefined;
-
-  if (org.waPhoneNumberId && org.waAccessToken) {
+  let r: Outcome;
+  if (org.wasiStatus === "connected") {
     const payload = metaTemplate
-      ? {
-          to: opts.phone,
-          type: "template",
-          template: {
-            name: metaTemplate.name,
-            language: { code: metaTemplate.language },
-            components: metaTemplate.params.length
-              ? [{ type: "body", parameters: metaTemplate.params.map((text) => ({ type: "text", text })) }]
-              : [],
-          },
-        }
+      ? { to: opts.phone, type: "template", template: metaTemplate.name, params: metaTemplate.params }
       : buttons.length
-        ? {
-            to: opts.phone,
-            type: "interactive",
-            interactive: {
-              type: "button",
-              body: { text: body.slice(0, 1024) },
-              action: { buttons: buttons.map((title, i) => ({ type: "reply", reply: { id: `b${i}`, title: title.slice(0, 20) } })) },
-            },
-          }
-        : { to: opts.phone, type: "text", text: { preview_url: true, body } };
-    const r = await sendViaGraph(org.waPhoneNumberId, org.waAccessToken, payload);
-    status = r.providerId ? "SENT" : "FAILED";
-    providerId = r.providerId;
-    error = r.code === 131047 ? "Outside the 24-hour window. Please use an approved Meta template for this message." : r.error;
+        ? { to: opts.phone, type: "interactive", body: body.slice(0, 1024), buttons: buttons.map((title, i) => ({ id: `b${i}`, title: title.slice(0, 20) })) }
+        : { to: opts.phone, type: "text", body };
+    r = await sendViaWasi(opts.orgId, payload);
+    // Flip once: only a connection still marked connected changes, so the UI shows Reconnect / Payment needed.
+    if (r.orgFlag) await db.organization.updateMany({ where: { id: opts.orgId, wasiStatus: "connected" }, data: { wasiStatus: r.orgFlag } });
+  } else if (org.wasiStatus) {
+    r = { status: "FAILED", error: org.wasiStatus === "payment_needed" ? PAYMENT : RECONNECT };
+  } else {
+    r = { status: "SIMULATED" };
   }
+  const { status, error } = r;
 
-  await db.whatsAppMessage.update({ where: { id: msg.id }, data: { status, providerId, error } });
+  await db.whatsAppMessage.update({ where: { id: msg.id }, data: { status, providerId: r.providerId, wasiMessageId: r.wasiMessageId, error } });
   if (opts.leadId) {
     await db.lead.update({ where: { id: opts.leadId }, data: { lastContactAt: new Date() } });
     await logActivity({
@@ -153,15 +177,4 @@ export async function sendWhatsApp(opts: {
     });
   }
   return { id: msg.id, status, error, waLink: waLink(opts.phone, storedBody) };
-}
-
-/** Verifies Meta's X-Hub-Signature-256 header when WHATSAPP_APP_SECRET is configured. */
-export function verifyMetaSignature(rawBody: string, header: string | null): boolean {
-  const secret = process.env.WHATSAPP_APP_SECRET;
-  if (!secret) return true;
-  if (!header?.startsWith("sha256=")) return false;
-  const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-  const a = Buffer.from(header.slice(7));
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }

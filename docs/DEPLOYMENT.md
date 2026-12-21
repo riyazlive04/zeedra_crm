@@ -10,10 +10,11 @@ Zeedra Solar is a single Next.js application plus a PostgreSQL database. Choose 
 | `AUTH_SECRET` | 32+ random characters: `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` |
 | `APP_URL` | Public URL, e.g. `https://crm.yourcompany.in`, used in WhatsApp links and OAuth redirects |
 | `CRON_SECRET` | Random string, also configured in your scheduler |
-| `WHATSAPP_VERIFY_TOKEN` | Random string, entered in the Meta webhook config |
+| `WASI_URL`, `WASI_PARTNER_ID`, `WASI_PARTNER_SECRET`, `WASI_REDIRECT_URI` | WhatsApp through Wasi. Partner credentials from Wasi; `WASI_REDIRECT_URI` = `{APP_URL}/api/wasi/callback`, registered with Wasi exactly. The secret is server-only |
+| `DATA_ENCRYPTION_KEY` | 32 random bytes, base64. Encrypts each tenant's Wasi key and webhook secret; changing it means every tenant reconnects |
 | `APP_TIMEZONE` | Defaults to `Asia/Kolkata` |
 | `DEMO_MODE` | Must be `false` (or unset) in production |
-| Optional | `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WHATSAPP_APP_SECRET` |
+| Optional | `ANTHROPIC_API_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 
 ## Option A: Docker / any VPS (recommended for India: AWS Mumbai, DigitalOcean Bangalore, E2E Networks)
 
@@ -28,7 +29,7 @@ This starts PostgreSQL, the app (migrations run on start) and a scheduler that t
 
 1. In Vercel, choose **Add New → Project**, import the GitHub repository and keep the defaults. The `vercel-build` script switches Prisma to PostgreSQL, applies migrations and builds.
 2. Under **Storage → Create Database → Neon (Postgres)**, connect it to the project. This sets `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct, used for migrations) automatically.
-3. Under **Settings → Environment Variables**, add `AUTH_SECRET`, `CRON_SECRET`, `WHATSAPP_VERIFY_TOKEN`, and `APP_URL` (your `https://….vercel.app` URL), plus any optional keys. Redeploy.
+3. Under **Settings → Environment Variables**, add `AUTH_SECRET`, `CRON_SECRET`, `APP_URL` (your `https://….vercel.app` URL), the `WASI_*` values and `DATA_ENCRYPTION_KEY`, plus any optional keys. Redeploy.
 4. **Scheduler:** `vercel.json` runs `/api/cron/run` once a day, which is all the Hobby plan allows. For the 2-hour and 24-hour visit reminders, add the GitHub repository secrets `APP_URL` and `CRON_SECRET`. The included `Scheduler` workflow then calls it every 10 minutes. On Vercel Pro you can instead change the `vercel.json` schedule to `*/10 * * * *`.
 5. Open `/register` to create your workspace.
 

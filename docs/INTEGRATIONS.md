@@ -2,17 +2,16 @@
 
 Every integration is optional, and the CRM works fully without them. Configure them in this order of value.
 
-## 1. WhatsApp Cloud API (Meta)
+## 1. WhatsApp (through Wasi)
 
-1. Create a Meta Business account and a **WhatsApp Business** app at developers.facebook.com, and add a phone number.
-2. Create a **System User** with the `whatsapp_business_messaging` and `whatsapp_business_management` permissions, then generate a **permanent token**.
-3. In Zeedra Solar, go to **Settings → Integrations → WhatsApp** and enter the *Phone number ID*, *WhatsApp Business Account ID* and the token.
-4. Webhook (Meta app → WhatsApp → Configuration):
-   - Callback URL: `https://YOUR_DOMAIN/api/webhooks/whatsapp`
-   - Verify token: the value of `WHATSAPP_VERIFY_TOKEN` in your environment
-   - Subscribe to `messages`
-   - Recommended: set `WHATSAPP_APP_SECRET` so payload signatures are verified.
-5. **Templates outside the 24-hour window.** Meta only lets you start a conversation with an *approved template*. For each Zeedra Solar template you use in automations (`welcome`, `appointment_reminder`, `followup_nudge` …), create a matching template in WhatsApp Manager, then enter its name in **Settings → WhatsApp templates → Approved Meta template name**. The variables (`{{name}}`, `{{kw}}` …) are sent as body parameters in the order they appear in the Zeedra Solar text, so write the Meta template with `{{1}}`, `{{2}}`… in the same order.
+Zeedra Solar sends and receives WhatsApp through [Wasi](https://wasi.sirahagents.com), which holds the Meta connection. Zeedra stores no Meta tokens.
+
+1. **Server (once):** set `WASI_URL`, `WASI_PARTNER_ID`, `WASI_PARTNER_SECRET`, `WASI_REDIRECT_URI` (`https://YOUR_DOMAIN/api/wasi/callback`, registered with Wasi character for character) and `DATA_ENCRYPTION_KEY` (see DEPLOYMENT.md).
+2. **Each company:** an admin opens **Settings → Integrations → WhatsApp → Connect WhatsApp** and confirms the number with Facebook in the popup. Nothing else to paste.
+3. **Webhook:** set automatically when connecting. Wasi posts signed events to `https://YOUR_DOMAIN/api/webhooks/wasi/{orgId}`.
+4. **Templates outside the 24-hour window.** Meta only lets you start a conversation with an *approved template*. Enter the approved template name on the Zeedra template (**Settings → WhatsApp templates**). Variables (`{{name}}`, `{{kw}}` …) are sent by name, so the approved template uses the same names.
+
+If the connection is cancelled or the Wasi plan is unpaid, sends fail with a clear reason and Settings shows **Reconnect WhatsApp** or **Pay now**. Companies that never connected still get a wa.me link for every message. Sending is paced at 4 messages a second per server instance (Wasi's limit is shared).
 
 Inbound messages from unknown numbers create leads automatically (source = WhatsApp). Delivery and read receipts update message ticks.
 

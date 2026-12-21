@@ -31,10 +31,6 @@ model Organization {
   suspendedReason String?
   apiKey    String   @unique // lead-capture webhook key (x-api-key)
   settings  Json // OrgSettings — pricing, tariff, subsidy, geofence, qualification thresholds
-  // WhatsApp Cloud API credentials (per tenant)
-  waPhoneNumberId String?
-  waAccessToken   String?
-  waBusinessId    String?
   // WhatsApp through Wasi (build-docs/wasi-handover.md). Key and secret are encrypted with lib/secret-box.
   wasiClientId         String?
   wasiApiKeyEnc        String?
@@ -667,7 +663,9 @@ model WhatsAppMessage {
   body           String
   templateKey    String?
   status         String   @default("QUEUED") // QUEUED | SENT | DELIVERED | READ | FAILED | RECEIVED | SIMULATED
-  providerId     String?  @unique
+  providerId     String?  @unique // Meta's wamid; status webhooks match it
+  /// Wasi's own message id (POST /api/v1/messages response `id`).
+  wasiMessageId  String?
   error          String?
   automated      Boolean  @default(false)
   sentById       String?

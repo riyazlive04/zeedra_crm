@@ -17,13 +17,13 @@ type Template = { key: string; name: string; body: string; metaTemplateName: str
 type Analytics = { sent: number; delivered: number; read: number; failed: number; automated: number; inbound: number; optedOut: number };
 type BroadcastRow = { id: string; name: string; templateKey: string | null; flowId: string | null; status: string; scheduledAt: string; total: number; processed: number; failed: number; createdAt: string; delivery: { sent: number; delivered: number; read: number; failed: number } };
 
-/** "Connect WhatsApp Cloud" call-to-action shown wherever sends would otherwise fall back to wa.me. */
+/** "Connect WhatsApp" call-to-action shown wherever sends would otherwise fall back to wa.me. */
 export function ConnectWhatsAppBanner({ compact }: { compact?: boolean }) {
   return (
     <div className={clsx("flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 text-amber-800", compact ? "px-2.5 py-1.5 text-[11px]" : "px-4 py-3 text-sm")}>
-      <span className="flex-1">Cloud API isn't connected yet. Messages are logged and opened via wa.me, and flows run in simulation.</span>
+      <span className="flex-1">WhatsApp isn't connected yet. Messages are logged and opened via wa.me, and flows run in simulation. Connect it in Settings → Integrations.</span>
       <Link href="/settings?tab=integrations" className={clsx("inline-flex items-center gap-1 rounded-md bg-green-600 font-semibold text-white hover:bg-green-700", compact ? "px-2 py-1 text-[11px]" : "px-3 py-1.5 text-sm")}>
-        <Link2 className={compact ? "h-3 w-3" : "h-4 w-4"} /> Connect WhatsApp Cloud
+        <Link2 className={compact ? "h-3 w-3" : "h-4 w-4"} /> Connect WhatsApp
       </Link>
     </div>
   );
@@ -293,7 +293,7 @@ function AnalyticsTab({ a, flows }: { a: Analytics; flows: FlowRow[] }) {
   ];
   return (
     <div className="space-y-4">
-      <p className="text-xs text-slate-500">Last 30 days. Delivered / read come from WhatsApp receipts and need the Cloud API to be connected.</p>
+      <p className="text-xs text-slate-500">Last 30 days. Delivered / read come from WhatsApp receipts and need WhatsApp to be connected in Settings → Integrations.</p>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
         {tiles.map(([l, v, s, Icon]) => (
           <Card key={l} className="p-4">

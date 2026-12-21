@@ -11,7 +11,6 @@ jobs:
       DATABASE_URL: file:./ci.db
       AUTH_SECRET: ci-only-secret-0123456789abcdef0123456789abcdef
       CRON_SECRET: ci-cron-secret
-      WHATSAPP_VERIFY_TOKEN: ci-verify-token
       APP_URL: http://localhost:3000
       DEMO_MODE: "true"
     steps:

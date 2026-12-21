@@ -884,7 +884,7 @@ export function IntegrationsPanel({
           Google Calendar: {humanize(googleStatus)}
         </div>
       )}
-      <WhatsAppCard appUrl={appUrl} whatsapp={whatsapp} configured={wasiConfigured} result={whatsappResult} />
+      <WhatsAppCard whatsapp={whatsapp} configured={wasiConfigured} result={whatsappResult} />
 
       <MetaLeadsCard appUrl={appUrl} meta={meta} />
 
@@ -967,12 +967,11 @@ const WA_RESULT: Record<string, string> = {
   unavailable: "The WhatsApp service could not be reached. Try again in a few minutes.",
 };
 
-function WhatsAppCard({ appUrl, whatsapp, configured, result }: { appUrl: string; whatsapp: WhatsAppView; configured: boolean; result?: string }) {
+function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView; configured: boolean; result?: string }) {
   const router = useRouter();
   const toast = useToast();
   const { save, busy } = useSaver();
   const [connecting, setConnecting] = useState(false);
-  const [wa, setWa] = useState({ phoneNumberId: whatsapp.phoneNumberId ?? "", businessId: whatsapp.businessId ?? "", accessToken: "" });
   const w = whatsapp.wasi;
 
   // Ask Wasi for the current number name, quality and status (a cancelled key or unpaid plan shows here).
@@ -1101,32 +1100,6 @@ function WhatsAppCard({ appUrl, whatsapp, configured, result }: { appUrl: string
               {connectButton("Connect WhatsApp")}
             </div>
             {!configured && <p className="text-xs text-amber-700">WhatsApp connection isn't configured on this server yet. Ask your administrator.</p>}
-            {(whatsapp.phoneNumberId || whatsapp.businessId) && (
-              <details className="rounded-lg border border-slate-200 p-3">
-                <summary className="cursor-pointer text-xs font-medium text-slate-600">Manual setup (old method, being retired)</summary>
-                <div className="mt-3 space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <Field label="Phone number ID">
-                      <input className="input" value={wa.phoneNumberId} onChange={(e) => setWa({ ...wa, phoneNumberId: e.target.value })} />
-                    </Field>
-                    <Field label="WhatsApp Business Account ID">
-                      <input className="input" value={wa.businessId} onChange={(e) => setWa({ ...wa, businessId: e.target.value })} />
-                    </Field>
-                    <Field label="Permanent access token" hint={whatsapp.connected ? "Leave blank to keep the saved token" : "System-user token with whatsapp_business_messaging"}>
-                      <input className="input" type="password" value={wa.accessToken} onChange={(e) => setWa({ ...wa, accessToken: e.target.value })} />
-                    </Field>
-                  </div>
-                  <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-                    <b>Webhook</b>: <code className="rounded bg-white px-1 py-0.5">{appUrl}/api/webhooks/whatsapp</code> · verify token = <code>WHATSAPP_VERIFY_TOKEN</code>.
-                  </div>
-                  <div className="flex justify-end">
-                    <Button variant="primary" loading={busy} onClick={() => save({ whatsapp: { phoneNumberId: wa.phoneNumberId || null, businessId: wa.businessId || null, accessToken: wa.accessToken || undefined } }, "WhatsApp settings saved")}>
-                      Save WhatsApp
-                    </Button>
-                  </div>
-                </div>
-              </details>
-            )}
           </>
         )}
       </div>

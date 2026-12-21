@@ -70,7 +70,7 @@ export function WhatsAppThread({
       if (r.status === "FAILED") toast.error("WhatsApp failed", r.error);
       else if (r.status === "SIMULATED") {
         setSimLink(r.waLink);
-        toast.info("Logged (WhatsApp API not connected)", "Use 'Open in WhatsApp' to send from your phone, or connect the Cloud API in Settings.");
+        toast.info("Logged (WhatsApp isn't connected)", "Use 'Open in WhatsApp' to send from your phone, or connect WhatsApp in Settings → Integrations.");
       }
       setText("");
       await reload();

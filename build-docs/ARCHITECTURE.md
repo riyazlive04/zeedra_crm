@@ -9,7 +9,7 @@ App-wide architecture: see [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). Th
 - **Connecting (W2):** Settings → `POST /api/whatsapp/connect` (one-time state, stored as sha256 with a 15-minute expiry) → Wasi signup page in a popup → `GET /api/wasi/callback` → server-side code exchange → key and secret stored sealed → popup tells Settings and closes.
 - **Wasi → Zeedra:** `POST /api/webhooks/wasi/{orgId}`, with `x-wasi-signature-256` = HMAC of the raw body with that tenant's secret. Processed before answering 200; de-duplicated with `ProcessedWasiEvent`.
 - **One inbound pipeline:** `processWaChange(orgId, value)` in `src/lib/whatsapp-inbound.ts` (lead match/create, message store, receipts that never downgrade and stay within the org, nurture flows, automations).
-- **Until W4:** the legacy paste-a-token path in `src/lib/whatsapp.ts` and `/api/webhooks/whatsapp`; organisations without any connection get SIMULATED with a wa.me link.
+- **Sending (W4):** `sendWhatsApp` in `src/lib/whatsapp.ts` → `POST /api/v1/messages` (text, template with named params, reply buttons), paced to ≤4/s per server instance. `wasiStatus` connected → Wasi; reconnect_needed / payment_needed → FAILED without calling Wasi; never connected → SIMULATED with a wa.me link. Paste-a-token mode and `/api/webhooks/whatsapp` are removed.
 
 ## Shading subsystem
 - `src/lib/solar/shading.ts`: pure TS, no DOM. Projection (lat/lng → local metres), layout (`buildScene`), sun position, ray casting, `instantShading`, `shadowPolygons`, `annualAnalysis`.

@@ -41,3 +41,13 @@ Every WhatsApp the CRM sends (manual, automations, nurture, broadcasts, quotatio
 - AC3: 401 → `reconnect_needed`; 402 → `payment_needed`; 409/400/502 → FAILED with Wasi's message; each returns a wa.me link.
 - AC4: Sending for org A never uses org B's key.
 - AC5: An unconnected org still gets SIMULATED with a wa.me link; no code path reads a Meta token, and `waAccessToken` no longer exists in the schema.
+
+## As built (2026-12-21)
+- `sendWhatsApp` reads only `wasiStatus`: `connected` → Wasi; `reconnect_needed` / `payment_needed` (or any other value) → FAILED with the reason, no call; `null` → SIMULATED. Every result returns the wa.me link.
+- `sendViaWasi` uses `wasiRequest` (tenant key, 15 s timeout, no redirects). Bodies: text `{to,type:"text",body}`; template `{to,type:"template",template,params}` (names from `templateVariables(t.body)`, empty → `"-"`, no language); buttons `{to,type:"interactive",body≤1024,buttons:[{id:"b0..b2",title≤20}]}`.
+- 2xx: 202 or `status:"pending"` → QUEUED, else SENT; `providerId` = `meta_message_id`, new `WhatsAppMessage.wasiMessageId` = `id` (each only when a non-empty string).
+- Errors: 401/402/409 `whatsapp_not_connected` and `WasiKeyError` set the org flag with `updateMany where wasiStatus = "connected"` (flips once). 409 `session_window_closed` → the 24-hour text. Other non-2xx → `error.message` (≤500 chars), else `WhatsApp send failed (HTTP n).` 429 → one retry when `X-RateLimit-Reset` gives ≤10 s (>1e9 = epoch seconds), else "WhatsApp is busy. Try again shortly." Network error / timeout → "The WhatsApp service could not be reached."
+- Pacing: module-level slot scheduler, 250 ms between Wasi calls (retries included). Per server instance only; several instances (e.g. Vercel lambdas) can together exceed 4/s.
+- Removed: `sendViaGraph`, `verifyMetaSignature`, `/api/webhooks/whatsapp`, the Settings manual form and `whatsapp` PATCH branch, `phoneNumberId`/`businessId` in `WhatsAppView`, `Organization.waPhoneNumberId/waAccessToken/waBusinessId` (migration `20261221030000_wasi_send`), `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET` in `.env.example`, CI and docs.
+- **Changed from the design:** 401/402 show Zeedra's own reconnect / payment text, not Wasi's message (same text as the no-call path).
+- **Known limits:** a QUEUED (202) message has no wamid, so status webhooks can't update it until Wasi documents the id it reports. A timeout after Wasi accepted a send is shown as FAILED (a manual resend could duplicate).

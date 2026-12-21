@@ -1,10 +1,6 @@
 import crypto from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
-const session = { orgId: "", userId: "u1", role: "OWNER" };
-vi.mock("@/lib/auth", () => ({ requireApiSession: async () => session }));
-
-import { PATCH as patchSettings } from "@/app/api/settings/route";
 import { db } from "@/lib/db";
 import { processWaChange } from "@/lib/whatsapp-inbound";
 import { isWhatsAppConnected } from "@/lib/wa-connection";
@@ -20,7 +16,7 @@ beforeEach(async () => {
   await db.activity.deleteMany();
   await db.lead.deleteMany();
   await db.organization.deleteMany();
-  orgId = session.orgId = await newOrg();
+  orgId = await newOrg();
 });
 
 const inbound = (id: string, from = "919811111111", body = "Hi, I need solar") => ({
@@ -64,26 +60,10 @@ describe("Shared inbound pipeline (processWaChange): used by every WhatsApp tran
 });
 
 describe("Connection helper", () => {
-  const org = (o: Partial<Parameters<typeof isWhatsAppConnected>[0]>) => ({ wasiStatus: null, waPhoneNumberId: null, waAccessToken: null, ...o });
-  it("legacy needs a number and a token; a Wasi org needs status connected", () => {
-    expect(isWhatsAppConnected(org({}))).toBe(false);
-    expect(isWhatsAppConnected(org({ waPhoneNumberId: "1", waAccessToken: "t" }))).toBe(true);
-    expect(isWhatsAppConnected(org({ wasiStatus: "connected" }))).toBe(true);
-    expect(isWhatsAppConnected(org({ wasiStatus: "reconnect_needed", waPhoneNumberId: "1", waAccessToken: "t" }))).toBe(false);
-  });
-});
-
-describe("Settings: manual WhatsApp form is refused while connected through Wasi", () => {
-  const patch = (body: unknown) => patchSettings(new Request("https://crm.test/api/settings", { method: "PATCH", body: JSON.stringify(body) }) as never, { params: Promise.resolve({}) });
-
-  it("409 for a Wasi-connected organisation, saved for a legacy one", async () => {
-    const form = { whatsapp: { phoneNumberId: "999", businessId: null, accessToken: "manual-token" } };
-    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: "connected", waPhoneNumberId: "111222333" } });
-    expect((await patch(form)).status).toBe(409);
-    expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).waPhoneNumberId).toBe("111222333");
-
-    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: null } });
-    expect((await patch(form)).status).toBe(200);
-    expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).waAccessToken).toBe("manual-token");
+  it("only a Wasi connection marked connected can send", () => {
+    expect(isWhatsAppConnected({ wasiStatus: null })).toBe(false);
+    expect(isWhatsAppConnected({ wasiStatus: "connected" })).toBe(true);
+    expect(isWhatsAppConnected({ wasiStatus: "reconnect_needed" })).toBe(false);
+    expect(isWhatsAppConnected({ wasiStatus: "payment_needed" })).toBe(false);
   });
 });
