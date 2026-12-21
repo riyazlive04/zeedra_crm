@@ -46,3 +46,11 @@ A tenant owner or admin connects their WhatsApp number to Zeedra without leaving
 - AC4: `invalid_grant`, `invalid_client` and `invalid_request` each give the right message, with no retry.
 - AC5: An account check returning 401 or 402 sets `reconnect_needed` or `payment_needed`.
 - AC6: Disconnect wipes the stored credentials and writes an audit entry.
+
+## As built (2026-12-21)
+- `src/lib/wasi.ts`: `startConnect`, `completeConnect`, `disconnect`, `wasiRequest` (Bearer client; `WasiKeyError` for a missing or unreadable key), `refreshAccount`.
+- Routes (all `settings:manage`): `POST /api/whatsapp/connect` (503 when not configured), `POST /api/whatsapp/disconnect`, `GET /api/whatsapp/status` (refreshes from `GET /api/v1/account`). Public: `GET /api/wasi/callback`.
+- Callback answers a small no-store page: posts `{type:"wasi-connect"}` to the opener (same origin) and closes, or returns to `/settings?tab=integrations&whatsapp=<result>`.
+- Settings card: Connect (popup, full-page fallback when blocked), Reconnect for `reconnect_needed`, pay link for `payment_needed`, Disconnect (reminds the tenant to also disconnect in Wasi). Status refreshed from Wasi when the card opens.
+- Schema: `wasi*` fields on Organization and `WasiConnectState`; the migration `20261221020000_wasi_connection` was regenerated (it had never been applied).
+- Differences from the doc above: `isWhatsAppConnected` keeps the legacy branch until W4 removes paste-a-token mode. The legacy form is shown only to organisations that already saved legacy credentials (inside "Manual setup, being retired").

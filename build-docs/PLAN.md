@@ -1,6 +1,6 @@
 # PLAN: Zeedra on Wasi (WhatsApp and Facebook leads)
 
-Status: **approved** (2026-12-21). W1 done. Replaces the "WASI Tech Provider service" plan; see MEMORY.
+Status: **approved** (2026-12-21). W1, W2 done. Replaces the "WASI Tech Provider service" plan; see MEMORY.
 
 ## Goal and scope
 Each Zeedra tenant uses WhatsApp and Facebook Lead Ads through **Wasi** (`https://wasi.sirahagents.com`), the existing live gateway, without ever leaving Zeedra. Spec: `build-docs/wasi-handover.md` plus Wasi's `/developers` API reference.

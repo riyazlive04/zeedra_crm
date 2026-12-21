@@ -35,13 +35,15 @@ model Organization {
   waPhoneNumberId String?
   waAccessToken   String?
   waBusinessId    String?
-  // WhatsApp through WASI (our Tech Provider service). NONE + a saved token above = legacy direct mode.
-  waProvider      String    @default("NONE") // NONE | WASI
-  waStatus        String? // WASI connection status: CONNECTED | TOKEN_INVALID | RESTRICTED | DISCONNECTED
-  waDisplayPhone  String?
-  waVerifiedName  String?
-  waQuality       String?
-  waConnectedAt   DateTime?
+  // WhatsApp through Wasi (build-docs/wasi-handover.md). Key and secret are encrypted with lib/secret-box.
+  wasiClientId         String?
+  wasiApiKeyEnc        String?
+  wasiWebhookSecretEnc String?
+  wasiPhoneNumber      String?
+  wasiDisplayName      String?
+  wasiQualityRating    String?
+  wasiStatus           String? // connected | reconnect_needed | payment_needed; null = never connected
+  wasiConnectedAt      DateTime?
   // Meta Lead Ads (Facebook & Instagram): the connected Page and its Page access token
   metaPageId        String? // one Page per org — enforced when connecting
   metaPageName      String?
@@ -633,6 +635,17 @@ model MessageTemplate {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, key])
+}
+
+/// One-time `state` of a "Connect WhatsApp" attempt: stored as its sha256, valid 15 minutes, deleted on use.
+model WasiConnectState {
+  id             String   @id // sha256(state)
+  organizationId String
+  userId         String
+  expiresAt      DateTime
+  createdAt      DateTime @default(now())
+
+  @@index([expiresAt])
 }
 
 /// WASI events already applied (X-Wasi-Event-Id): a redelivered event is acknowledged without processing it again.

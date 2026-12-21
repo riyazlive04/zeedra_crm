@@ -16,6 +16,7 @@
 - 2026-12-21: Requirement: the tenant must never need to switch between the CRM and Wasi. Wasi's API already covers everything after connecting. Connect, billing, Facebook Pages and disconnect still go through Wasi pages; seamless versions need Wasi changes (requests drafted for the Wasi session).
 
 - 2026-12-21: Zeedra-on-Wasi decisions: remove the gateway (W1); retire the CRM's own Facebook Lead Ads for Wasi's leads (W6); **remove paste-a-token WhatsApp mode now** (W4), since Zeedra holds no Meta tokens; **process Wasi webhooks before answering 200**, so a failure makes Wasi retry; the handover lives at `build-docs/wasi-handover.md`.
+- 2026-12-21: W2: new organisations no longer see the paste-a-token form; it stays visible only for organisations that already saved one, until W4 removes it.
 - Open, for the Wasi session: partner account creation; partner billing; Embedded Signup from Zeedra's domain; Facebook Pages in the partner flow; a revoke endpoint; per-key rate limits; Wasi `id` in `message.status`; media download.
 
 ## Constraints and conventions

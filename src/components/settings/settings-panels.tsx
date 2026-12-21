@@ -850,6 +850,8 @@ export function IntegrationsPanel({
   googleOAuth,
   googleEmail,
   googleStatus,
+  wasiConfigured,
+  whatsappResult,
   meta,
 }: {
   appUrl: string;
@@ -861,10 +863,11 @@ export function IntegrationsPanel({
   googleOAuth: boolean;
   googleEmail: string | null;
   googleStatus?: string;
+  wasiConfigured: boolean;
+  whatsappResult?: string;
 }) {
   const toast = useToast();
-  const { save, busy } = useSaver();
-  const [wa, setWa] = useState({ phoneNumberId: whatsapp.phoneNumberId ?? "", businessId: whatsapp.businessId ?? "", accessToken: "" });
+  const { save } = useSaver();
   const copy = (t: string) => navigator.clipboard.writeText(t).then(() => toast.success("Copied"));
   const status = (ok: boolean, on = "Connected", off = "Not connected") => (
     <Badge tone={ok ? "green" : "slate"}>
@@ -881,60 +884,7 @@ export function IntegrationsPanel({
           Google Calendar: {humanize(googleStatus)}
         </div>
       )}
-      <Card>
-        <CardHeader
-          title="WhatsApp Cloud API (Meta)"
-          subtitle="Automated and manual WhatsApp from your business number"
-          icon={<MessageCircle className="h-4 w-4" />}
-          action={status(whatsapp.connected, "Connected", whatsapp.provider === "WASI" && whatsapp.status ? humanize(whatsapp.status) : "Not connected")}
-        />
-        {whatsapp.provider === "WASI" ? (
-          <div className="space-y-3 p-5 text-sm">
-            <dl className="grid gap-3 sm:grid-cols-3">
-              <div>
-                <dt className="text-xs text-slate-500">Number</dt>
-                <dd className="font-medium">{whatsapp.displayPhone ?? whatsapp.phoneNumberId}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Business name on WhatsApp</dt>
-                <dd className="font-medium">{whatsapp.verifiedName ?? "—"}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Quality rating</dt>
-                <dd className="font-medium">{whatsapp.quality ? humanize(whatsapp.quality) : "—"}</dd>
-              </div>
-            </dl>
-            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-              Connected through our WhatsApp service. Messages, replies and delivery ticks flow automatically; no token or webhook setup is needed here.
-              {whatsapp.status === "TOKEN_INVALID" && " Meta no longer accepts this connection's access. Messages will fail until it is reconnected."}
-            </p>
-          </div>
-        ) : (
-        <div className="space-y-4 p-5">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Phone number ID">
-              <input className="input" value={wa.phoneNumberId} onChange={(e) => setWa({ ...wa, phoneNumberId: e.target.value })} />
-            </Field>
-            <Field label="WhatsApp Business Account ID">
-              <input className="input" value={wa.businessId} onChange={(e) => setWa({ ...wa, businessId: e.target.value })} />
-            </Field>
-            <Field label="Permanent access token" hint={whatsapp.connected ? "Leave blank to keep the saved token" : "System-user token with whatsapp_business_messaging"}>
-              <input className="input" type="password" value={wa.accessToken} onChange={(e) => setWa({ ...wa, accessToken: e.target.value })} />
-            </Field>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-            <b>Webhook</b> (Meta → WhatsApp → Configuration): callback URL{" "}
-            <code className="rounded bg-white px-1 py-0.5">{appUrl}/api/webhooks/whatsapp</code> · verify token = <code>WHATSAPP_VERIFY_TOKEN</code> from your environment · subscribe to <i>messages</i>. Incoming
-            messages from unknown numbers create leads automatically. Without a connection, messages are logged and opened through wa.me click-to-chat.
-          </div>
-          <div className="flex justify-end">
-            <Button variant="primary" loading={busy} onClick={() => save({ whatsapp: { phoneNumberId: wa.phoneNumberId || null, businessId: wa.businessId || null, accessToken: wa.accessToken || undefined } }, "WhatsApp settings saved")}>
-              Save WhatsApp
-            </Button>
-          </div>
-        </div>
-        )}
-      </Card>
+      <WhatsAppCard appUrl={appUrl} whatsapp={whatsapp} configured={wasiConfigured} result={whatsappResult} />
 
       <MetaLeadsCard appUrl={appUrl} meta={meta} />
 
@@ -1007,6 +957,174 @@ export interface MetaLeadsState {
 }
 
 /** Facebook & Instagram Lead Ads: connect a Page, then leads arrive by webhook and scheduled sync. */
+const WASI_APP_URL = "https://wasi.sirahagents.com/app";
+const WA_RESULT: Record<string, string> = {
+  connected: "WhatsApp is connected.",
+  invalid_state: "That connection link expired or was already used. Click Connect WhatsApp again.",
+  denied: "WhatsApp was not connected.",
+  expired_code: "The connection took too long. Click Connect WhatsApp again.",
+  config: "WhatsApp connection isn't set up correctly on this server. Please contact support.",
+  unavailable: "The WhatsApp service could not be reached. Try again in a few minutes.",
+};
+
+function WhatsAppCard({ appUrl, whatsapp, configured, result }: { appUrl: string; whatsapp: WhatsAppView; configured: boolean; result?: string }) {
+  const router = useRouter();
+  const toast = useToast();
+  const { save, busy } = useSaver();
+  const [connecting, setConnecting] = useState(false);
+  const [wa, setWa] = useState({ phoneNumberId: whatsapp.phoneNumberId ?? "", businessId: whatsapp.businessId ?? "", accessToken: "" });
+  const w = whatsapp.wasi;
+
+  // Ask Wasi for the current number name, quality and status (a cancelled key or unpaid plan shows here).
+  useEffect(() => {
+    if (!w) return;
+    let live = true;
+    api<WhatsAppView>("/api/whatsapp/status")
+      .then((v) => live && JSON.stringify(v.wasi) !== JSON.stringify(w) && router.refresh())
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function connect() {
+    setConnecting(true);
+    try {
+      const { url } = await api<{ url: string }>("/api/whatsapp/connect", { method: "POST" });
+      const popup = window.open(url, "wasi-connect", "width=520,height=760");
+      if (!popup) {
+        window.location.href = url; // popup blocked: do it in this tab, the callback returns here
+        return;
+      }
+      const done = (ok?: boolean, message?: string) => {
+        window.removeEventListener("message", onMessage);
+        clearInterval(timer);
+        setConnecting(false);
+        if (message) (ok ? toast.success : toast.error)(message);
+        router.refresh();
+      };
+      const onMessage = (e: MessageEvent) => {
+        if (e.origin === window.location.origin && e.data?.type === "wasi-connect") done(Boolean(e.data.ok), String(e.data.message ?? ""));
+      };
+      window.addEventListener("message", onMessage);
+      const timer = setInterval(() => popup.closed && done(), 800);
+    } catch (e) {
+      setConnecting(false);
+      toast.error("Could not start the connection", e instanceof Error ? e.message : undefined);
+    }
+  }
+
+  const connectButton = (label: string) => (
+    <Button variant="primary" loading={connecting} disabled={!configured} onClick={connect}>
+      {label}
+    </Button>
+  );
+
+  return (
+    <Card>
+      <CardHeader
+        title="WhatsApp"
+        subtitle="Automated and manual WhatsApp from your business number"
+        icon={<MessageCircle className="h-4 w-4" />}
+        action={
+          <Badge tone={whatsapp.connected ? "green" : w ? "amber" : "slate"}>
+            {whatsapp.connected ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+            {whatsapp.connected ? "Connected" : w ? humanize(w.status) : "Not connected"}
+          </Badge>
+        }
+      />
+      <div className="space-y-4 p-5 text-sm">
+        {result && WA_RESULT[result] && (
+          <div role="status" className={clsx("rounded-xl px-4 py-3", result === "connected" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800")}>
+            {WA_RESULT[result]}
+          </div>
+        )}
+        {w ? (
+          <>
+            <dl className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <dt className="text-xs text-slate-500">Number</dt>
+                <dd className="font-medium">{w.phoneNumber ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Business name on WhatsApp</dt>
+                <dd className="font-medium">{w.displayName ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Quality rating</dt>
+                <dd className="font-medium">{w.qualityRating ? humanize(w.qualityRating) : "—"}</dd>
+              </div>
+            </dl>
+            {w.status === "reconnect_needed" && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 p-3 text-amber-800">
+                <span>This WhatsApp connection was cancelled. Messages will fail until you reconnect.</span>
+                {connectButton("Reconnect WhatsApp")}
+              </div>
+            )}
+            {w.status === "payment_needed" && (
+              <div className="rounded-lg bg-amber-50 p-3 text-amber-800">
+                Your WhatsApp plan needs payment. Messages will fail until it is paid.{" "}
+                <a className="font-medium underline" href={WASI_APP_URL} target="_blank" rel="noopener noreferrer">
+                  Pay now
+                </a>
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-500">Messages, replies and delivery ticks flow automatically. No token or webhook setup is needed.</p>
+              <Button
+                variant="danger"
+                size="sm"
+                loading={busy}
+                onClick={() =>
+                  confirm("Disconnect WhatsApp? Zeedra will stop sending and receiving WhatsApp. To end it fully, also disconnect Zeedra in your WhatsApp service account.") &&
+                  save(undefined, "WhatsApp disconnected", "/api/whatsapp/disconnect", "POST")
+                }
+              >
+                Disconnect
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-slate-600">Connect your business number in a few clicks. You'll confirm it with Facebook in a small window, then come straight back here.</p>
+              {connectButton("Connect WhatsApp")}
+            </div>
+            {!configured && <p className="text-xs text-amber-700">WhatsApp connection isn't configured on this server yet. Ask your administrator.</p>}
+            {(whatsapp.phoneNumberId || whatsapp.businessId) && (
+              <details className="rounded-lg border border-slate-200 p-3">
+                <summary className="cursor-pointer text-xs font-medium text-slate-600">Manual setup (old method, being retired)</summary>
+                <div className="mt-3 space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="Phone number ID">
+                      <input className="input" value={wa.phoneNumberId} onChange={(e) => setWa({ ...wa, phoneNumberId: e.target.value })} />
+                    </Field>
+                    <Field label="WhatsApp Business Account ID">
+                      <input className="input" value={wa.businessId} onChange={(e) => setWa({ ...wa, businessId: e.target.value })} />
+                    </Field>
+                    <Field label="Permanent access token" hint={whatsapp.connected ? "Leave blank to keep the saved token" : "System-user token with whatsapp_business_messaging"}>
+                      <input className="input" type="password" value={wa.accessToken} onChange={(e) => setWa({ ...wa, accessToken: e.target.value })} />
+                    </Field>
+                  </div>
+                  <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                    <b>Webhook</b>: <code className="rounded bg-white px-1 py-0.5">{appUrl}/api/webhooks/whatsapp</code> · verify token = <code>WHATSAPP_VERIFY_TOKEN</code>.
+                  </div>
+                  <div className="flex justify-end">
+                    <Button variant="primary" loading={busy} onClick={() => save({ whatsapp: { phoneNumberId: wa.phoneNumberId || null, businessId: wa.businessId || null, accessToken: wa.accessToken || undefined } }, "WhatsApp settings saved")}>
+                      Save WhatsApp
+                    </Button>
+                  </div>
+                </div>
+              </details>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function MetaLeadsCard({ appUrl, meta }: { appUrl: string; meta: MetaLeadsState }) {
   const router = useRouter();
   const toast = useToast();

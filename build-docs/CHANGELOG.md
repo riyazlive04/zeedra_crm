@@ -61,3 +61,8 @@ _(one entry per feature commit)_
 - New settings in `.env.example`: `WASI_URL`, `WASI_PARTNER_ID`, `WASI_PARTNER_SECRET`, `WASI_REDIRECT_URI`, `DATA_ENCRYPTION_KEY`.
 - `src/lib/secret-box.ts`: AES-256-GCM for per-tenant secrets.
 - Plan replaced by "Zeedra on Wasi" (W1–W6); handover moved to `build-docs/wasi-handover.md`.
+
+## W2 wasi-connect (2026-12-21)
+- Connect WhatsApp from Settings: Wasi page in a popup, server-side code exchange, per-tenant key and webhook secret stored encrypted, status (connected, reconnect needed, payment needed) refreshed from Wasi, Disconnect.
+- New routes: `/api/whatsapp/connect`, `/api/whatsapp/disconnect`, `/api/whatsapp/status`, public `/api/wasi/callback`.
+- Schema: `wasi*` Organization fields replace `waProvider`/`waStatus`/`waDisplayPhone`/`waVerifiedName`/`waQuality`/`waConnectedAt`; new `WasiConnectState`.

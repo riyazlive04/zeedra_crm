@@ -1,0 +1,175 @@
+import "server-only";
+import crypto from "node:crypto";
+import { z } from "zod";
+import { db } from "./db";
+import { open, seal, secretBoxConfigured } from "./secret-box";
+import { audit } from "./activity";
+
+// Wasi (https://wasi.sirahagents.com) is the WhatsApp gateway; contract in build-docs/wasi-handover.md.
+// Connecting: startConnect → tenant on Wasi (popup) → GET /api/wasi/callback → completeConnect.
+// These two functions are the only place that changes when Wasi offers a fully in-Zeedra flow.
+
+const STATE_TTL_MS = 15 * 60_000;
+const base = () => (process.env.WASI_URL || "https://wasi.sirahagents.com").replace(/\/+$/, "");
+const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+
+export const wasiConnectConfigured = () => Boolean(process.env.WASI_PARTNER_SECRET && process.env.WASI_REDIRECT_URI && process.env.APP_URL && secretBoxConfigured());
+
+/** Where Wasi posts this tenant's events (W3). Must be https on the host registered with Wasi. */
+export const wasiWebhookUrl = (orgId: string) => `${process.env.APP_URL!.replace(/\/+$/, "")}/api/webhooks/wasi/${orgId}`;
+
+/** Creates a one-time state and returns the Wasi page the tenant opens. */
+export async function startConnect(orgId: string, userId: string): Promise<string> {
+  const state = crypto.randomBytes(32).toString("base64url");
+  const now = new Date();
+  await db.wasiConnectState.deleteMany({ where: { expiresAt: { lt: now } } });
+  await db.wasiConnectState.create({ data: { id: sha256(state), organizationId: orgId, userId, expiresAt: new Date(now.getTime() + STATE_TTL_MS) } });
+  const url = new URL(`${base()}/marketing/signup.html`);
+  url.searchParams.set("partner", process.env.WASI_PARTNER_ID || "zeedra");
+  url.searchParams.set("redirect_uri", process.env.WASI_REDIRECT_URI!);
+  url.searchParams.set("state", state);
+  return url.toString();
+}
+
+export type ConnectResult =
+  | { ok: true; phoneNumber: string | null }
+  | { ok: false; reason: "invalid_state" | "denied" | "expired_code" | "config" | "unavailable" };
+
+const tokenResponse = z.object({
+  clientId: z.string().min(1).max(100),
+  apiKey: z.string().min(1).max(500),
+  webhookSecret: z.string().min(1).max(500),
+  phoneNumber: z.string().max(40).nullish(),
+  displayName: z.string().max(200).nullish(),
+  qualityRating: z.string().max(20).nullish(),
+});
+
+/** Handles Wasi's redirect back: checks state, exchanges the code server-side, stores the tenant's credentials encrypted. */
+export async function completeConnect(params: { state: string | null; code: string | null; error: string | null }): Promise<ConnectResult> {
+  if (!params.state) return { ok: false, reason: "invalid_state" };
+  const id = sha256(params.state);
+  const row = await db.wasiConnectState.findUnique({ where: { id } });
+  // Single use: only the request that deletes the row may continue.
+  const claimed = row ? (await db.wasiConnectState.deleteMany({ where: { id } })).count === 1 : false;
+  if (!row || !claimed || row.expiresAt < new Date()) return { ok: false, reason: "invalid_state" };
+
+  if (params.error) return { ok: false, reason: "denied" };
+  if (!params.code) return { ok: false, reason: "invalid_state" };
+  if (!wasiConnectConfigured()) return { ok: false, reason: "config" };
+
+  let res: Response;
+  try {
+    res = await fetch(`${base()}/api/partner/token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        partner: process.env.WASI_PARTNER_ID || "zeedra",
+        secret: process.env.WASI_PARTNER_SECRET,
+        code: params.code,
+        redirect_uri: process.env.WASI_REDIRECT_URI,
+        webhook_url: wasiWebhookUrl(row.organizationId),
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    console.error("[wasi] token exchange unreachable", e instanceof Error ? e.message : e);
+    return { ok: false, reason: "unavailable" };
+  }
+
+  const json: unknown = await res.json().catch(() => null);
+  if (!res.ok) {
+    const code = (json as { error?: unknown } | null)?.error;
+    console.error("[wasi] token exchange refused", res.status, typeof code === "string" ? code : "");
+    // The code is never retried: a reused code cancels the key it gave out.
+    return { ok: false, reason: code === "invalid_grant" ? "expired_code" : res.status >= 500 ? "unavailable" : "config" };
+  }
+  const t = tokenResponse.safeParse(json);
+  if (!t.success) {
+    console.error("[wasi] token exchange: unexpected response shape");
+    return { ok: false, reason: "unavailable" };
+  }
+
+  // Reconnecting overwrites both: Wasi has already cancelled the old key.
+  await db.organization.update({
+    where: { id: row.organizationId },
+    data: {
+      wasiClientId: t.data.clientId,
+      wasiApiKeyEnc: seal(t.data.apiKey),
+      wasiWebhookSecretEnc: seal(t.data.webhookSecret),
+      wasiPhoneNumber: t.data.phoneNumber ?? null,
+      wasiDisplayName: t.data.displayName ?? null,
+      wasiQualityRating: t.data.qualityRating ?? null,
+      wasiStatus: "connected",
+      wasiConnectedAt: new Date(),
+    },
+  });
+  await audit({ orgId: row.organizationId, userId: row.userId, action: "connect", entity: "whatsapp", meta: { phoneNumber: t.data.phoneNumber ?? null } });
+  return { ok: true, phoneNumber: t.data.phoneNumber ?? null };
+}
+
+/** Forgets the tenant's Wasi credentials. Wasi has no revoke call yet: the tenant also disconnects in Wasi. */
+export async function disconnect(orgId: string, userId: string) {
+  await db.organization.update({
+    where: { id: orgId },
+    data: { wasiClientId: null, wasiApiKeyEnc: null, wasiWebhookSecretEnc: null, wasiPhoneNumber: null, wasiDisplayName: null, wasiQualityRating: null, wasiStatus: null, wasiConnectedAt: null },
+  });
+  await audit({ orgId, userId, action: "disconnect", entity: "whatsapp" });
+}
+
+/** The tenant has no stored key, or it can't be decrypted (DATA_ENCRYPTION_KEY changed): only reconnecting fixes it. */
+export class WasiKeyError extends Error {}
+
+/** Calls Wasi's API with the tenant's key. Throws WasiKeyError for a missing or unreadable key; network errors throw as-is. */
+export async function wasiRequest(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) {
+  const org = await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { wasiApiKeyEnc: true } });
+  if (!org.wasiApiKeyEnc) throw new WasiKeyError("WhatsApp is not connected");
+  let apiKey: string;
+  try {
+    apiKey = open(org.wasiApiKeyEnc);
+  } catch {
+    throw new WasiKeyError("The stored WhatsApp key can't be read. Reconnect WhatsApp.");
+  }
+  const res = await fetch(`${base()}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${apiKey}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
+  });
+  const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);
+  return { status: res.status, ok: res.ok, data, headers: res.headers };
+}
+
+/** Wasi's 401 = key cancelled (disconnected or reconnected elsewhere); 402 = plan unpaid or suspended. */
+export function statusFromHttp(status: number): "reconnect_needed" | "payment_needed" | null {
+  return status === 401 ? "reconnect_needed" : status === 402 ? "payment_needed" : null;
+}
+
+const accountResponse = z.object({ connected: z.boolean().optional(), display_name: z.string().nullish(), quality_rating: z.string().nullish() }).passthrough();
+
+/** Refreshes name, quality and status from GET /api/v1/account. Network trouble leaves the stored state unchanged. */
+export async function refreshAccount(orgId: string) {
+  let r: Awaited<ReturnType<typeof wasiRequest>>;
+  try {
+    r = await wasiRequest(orgId, "GET", "/api/v1/account");
+  } catch (e) {
+    if (e instanceof WasiKeyError) await db.organization.update({ where: { id: orgId }, data: { wasiStatus: "reconnect_needed" } });
+    return; // network trouble: keep the stored state
+  }
+  const flagged = statusFromHttp(r.status);
+  if (flagged) {
+    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: flagged } });
+    return;
+  }
+  const a = accountResponse.safeParse(r.data);
+  if (!r.ok || !a.success) return;
+  await db.organization.update({
+    where: { id: orgId },
+    data: {
+      wasiStatus: a.data.connected === false ? "reconnect_needed" : "connected",
+      ...(a.data.display_name !== undefined ? { wasiDisplayName: a.data.display_name } : {}),
+      ...(a.data.quality_rating !== undefined ? { wasiQualityRating: a.data.quality_rating } : {}),
+    },
+  });
+}

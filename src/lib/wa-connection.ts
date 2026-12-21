@@ -1,32 +1,37 @@
 /** Fields needed to tell whether an organisation can really send WhatsApp. */
-export const waConnectionSelect = { waProvider: true, waStatus: true, waPhoneNumberId: true, waAccessToken: true } as const;
+export const waConnectionSelect = { wasiStatus: true, waPhoneNumberId: true, waAccessToken: true } as const;
+
+type ConnFields = { wasiStatus: string | null; waPhoneNumberId: string | null; waAccessToken: string | null };
+
+/** Through Wasi: only while Wasi reports the connection usable. Legacy pasted token: until W4 removes it. */
+export function isWhatsAppConnected(org: ConnFields): boolean {
+  return org.wasiStatus === "connected" || (!org.wasiStatus && Boolean(org.waPhoneNumberId && org.waAccessToken));
+}
 
 export interface WhatsAppView {
+  connected: boolean;
+  /** Wasi connection, or null when the organisation never connected through Wasi. Never contains secrets. */
+  wasi: { status: string; phoneNumber: string | null; displayName: string | null; qualityRating: string | null; connectedAt: string | null } | null;
+  /** Legacy pasted-token fields (removed in W4). */
   phoneNumberId: string | null;
   businessId: string | null;
-  connected: boolean;
-  provider: string;
-  status: string | null;
-  displayPhone: string | null;
-  verifiedName: string | null;
-  quality: string | null;
 }
 
-/** What Settings shows about the WhatsApp connection (never the token). */
-export function whatsappView(org: Parameters<typeof isWhatsAppConnected>[0] & { waBusinessId: string | null; waDisplayPhone: string | null; waVerifiedName: string | null; waQuality: string | null }): WhatsAppView {
+export function whatsappView(
+  org: ConnFields & { waBusinessId: string | null; wasiPhoneNumber: string | null; wasiDisplayName: string | null; wasiQualityRating: string | null; wasiConnectedAt: Date | null },
+): WhatsAppView {
   return {
+    connected: isWhatsAppConnected(org),
+    wasi: org.wasiStatus
+      ? {
+          status: org.wasiStatus,
+          phoneNumber: org.wasiPhoneNumber,
+          displayName: org.wasiDisplayName,
+          qualityRating: org.wasiQualityRating,
+          connectedAt: org.wasiConnectedAt?.toISOString() ?? null,
+        }
+      : null,
     phoneNumberId: org.waPhoneNumberId,
     businessId: org.waBusinessId,
-    connected: isWhatsAppConnected(org),
-    provider: org.waProvider,
-    status: org.waStatus,
-    displayPhone: org.waDisplayPhone,
-    verifiedName: org.waVerifiedName,
-    quality: org.waQuality,
   };
-}
-
-/** WASI: only while WASI reports CONNECTED. Legacy direct mode: a phone number id and token are saved. */
-export function isWhatsAppConnected(org: { waProvider: string; waStatus: string | null; waPhoneNumberId: string | null; waAccessToken: string | null }): boolean {
-  return org.waProvider === "WASI" ? org.waStatus === "CONNECTED" : Boolean(org.waPhoneNumberId && org.waAccessToken);
 }

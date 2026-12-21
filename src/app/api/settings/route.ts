@@ -45,7 +45,7 @@ export const PATCH = route("settings:manage", async ({ req, session }) => {
   if (body.settings) data.settings = { ...parseSettings(org.settings), ...body.settings } as unknown as Prisma.InputJsonValue;
   if (body.whatsapp) {
     // The token lives in WASI for WASI organisations; a manual form save must not silently replace that connection.
-    if (org.waProvider === "WASI") throw new ApiError(409, "WhatsApp is connected through WASI. Disconnect it before entering credentials manually.");
+    if (org.wasiStatus) throw new ApiError(409, "WhatsApp is connected through Wasi. Disconnect it before entering credentials manually.");
     data.waPhoneNumberId = body.whatsapp.phoneNumberId || null;
     data.waBusinessId = body.whatsapp.businessId || null;
     // Empty token field = keep existing token (it is never sent back to the browser).

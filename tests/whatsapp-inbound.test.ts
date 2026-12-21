@@ -64,25 +64,25 @@ describe("Shared inbound pipeline (processWaChange): used by every WhatsApp tran
 });
 
 describe("Connection helper", () => {
-  const org = (o: Partial<Parameters<typeof isWhatsAppConnected>[0]>) => ({ waProvider: "NONE", waStatus: null, waPhoneNumberId: null, waAccessToken: null, ...o });
-  it("legacy needs a number and a token; a provider-managed org needs CONNECTED", () => {
+  const org = (o: Partial<Parameters<typeof isWhatsAppConnected>[0]>) => ({ wasiStatus: null, waPhoneNumberId: null, waAccessToken: null, ...o });
+  it("legacy needs a number and a token; a Wasi org needs status connected", () => {
     expect(isWhatsAppConnected(org({}))).toBe(false);
     expect(isWhatsAppConnected(org({ waPhoneNumberId: "1", waAccessToken: "t" }))).toBe(true);
-    expect(isWhatsAppConnected(org({ waProvider: "WASI", waStatus: "CONNECTED" }))).toBe(true);
-    expect(isWhatsAppConnected(org({ waProvider: "WASI", waStatus: "TOKEN_INVALID", waPhoneNumberId: "1", waAccessToken: "t" }))).toBe(false);
+    expect(isWhatsAppConnected(org({ wasiStatus: "connected" }))).toBe(true);
+    expect(isWhatsAppConnected(org({ wasiStatus: "reconnect_needed", waPhoneNumberId: "1", waAccessToken: "t" }))).toBe(false);
   });
 });
 
-describe("Settings: manual WhatsApp form is refused while provider-managed", () => {
+describe("Settings: manual WhatsApp form is refused while connected through Wasi", () => {
   const patch = (body: unknown) => patchSettings(new Request("https://crm.test/api/settings", { method: "PATCH", body: JSON.stringify(body) }) as never, { params: Promise.resolve({}) });
 
-  it("409 for a provider-managed organisation, saved for a legacy one", async () => {
+  it("409 for a Wasi-connected organisation, saved for a legacy one", async () => {
     const form = { whatsapp: { phoneNumberId: "999", businessId: null, accessToken: "manual-token" } };
-    await db.organization.update({ where: { id: orgId }, data: { waProvider: "WASI", waStatus: "CONNECTED", waPhoneNumberId: "111222333" } });
+    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: "connected", waPhoneNumberId: "111222333" } });
     expect((await patch(form)).status).toBe(409);
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).waPhoneNumberId).toBe("111222333");
 
-    await db.organization.update({ where: { id: orgId }, data: { waProvider: "NONE" } });
+    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: null } });
     expect((await patch(form)).status).toBe(200);
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).waAccessToken).toBe("manual-token");
   });

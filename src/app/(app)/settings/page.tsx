@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { whatsappView } from "@/lib/wa-connection";
+import { wasiConnectConfigured } from "@/lib/wasi";
 import clsx from "clsx";
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -33,13 +34,13 @@ const TABS = [
   ["profile", "My profile"],
 ] as const;
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; google?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; google?: string; whatsapp?: string }> }) {
   const session = await requirePageSession();
   const sp = await searchParams;
   const admin = can(session, "settings:manage");
   const isOwner = session.role === "OWNER";
   const tabs = admin ? TABS.filter(([k]) => k !== "billing" || isOwner) : TABS.filter(([k]) => k === "profile");
-  const tab = tabs.find(([k]) => k === sp.tab)?.[0] ?? (admin ? (sp.google ? "integrations" : "company") : "profile");
+  const tab = tabs.find(([k]) => k === sp.tab)?.[0] ?? (admin ? (sp.google || sp.whatsapp ? "integrations" : "company") : "profile");
 
   const [org, me] = await Promise.all([
     db.organization.findUniqueOrThrow({ where: { id: session.orgId } }),
@@ -113,6 +114,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               googleOAuth={googleConfigured()}
               googleEmail={me.googleEmail}
               googleStatus={sp.google}
+              wasiConfigured={wasiConnectConfigured()}
+              whatsappResult={sp.whatsapp}
             />
           )}
           {tab === "billing" && <BillingPanel />}

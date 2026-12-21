@@ -6,6 +6,7 @@ App-wide architecture: see [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). Th
 - **Wasi** (`https://wasi.sirahagents.com`, separate product) is the gateway. It holds every Meta token, the Embedded Signup flow and the Lead Ads permission. Zeedra holds no Meta token. Contract: `build-docs/wasi-handover.md`.
 - **Per tenant (Organization):** the Wasi client id, API key and webhook secret, encrypted with `src/lib/secret-box.ts` (`DATA_ENCRYPTION_KEY`).
 - **Zeedra → Wasi:** REST `/api/v1/*` with `Authorization: Bearer <tenant API key>` (send, templates, account, leads). Connecting uses a partner code exchange at `/api/partner/token` with `WASI_PARTNER_SECRET`.
+- **Connecting (W2):** Settings → `POST /api/whatsapp/connect` (one-time state, stored as sha256 with a 15-minute expiry) → Wasi signup page in a popup → `GET /api/wasi/callback` → server-side code exchange → key and secret stored sealed → popup tells Settings and closes.
 - **Wasi → Zeedra:** `POST /api/webhooks/wasi/{orgId}`, with `x-wasi-signature-256` = HMAC of the raw body with that tenant's secret. Processed before answering 200; de-duplicated with `ProcessedWasiEvent`.
 - **One inbound pipeline:** `processWaChange(orgId, value)` in `src/lib/whatsapp-inbound.ts` (lead match/create, message store, receipts that never downgrade and stay within the org, nurture flows, automations).
 - **Until W4:** the legacy paste-a-token path in `src/lib/whatsapp.ts` and `/api/webhooks/whatsapp`; organisations without any connection get SIMULATED with a wa.me link.

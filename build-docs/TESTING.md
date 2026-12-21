@@ -86,3 +86,9 @@
 - All passed on the first run. CRM 174/174.
 - `tsc` first failed only on stale `.next/types` from an earlier build that pointed at the deleted route; a rebuild regenerated them and `tsc` is clean. A clean `next build` passes.
 - AC1: config files identical to before the gateway work (`git diff ce1854b~1` empty for `.gitignore`, `tsconfig.json`, `.dockerignore`, `set-db-provider.mjs` and `ci.yml`); no references to `services/wasi`, `WASI_API_KEY` or `WASI_SIGNING_SECRET` remain in code or config.
+
+### W2 wasi-connect (2026-12-21)
+- New `tests/wasi-connect.test.ts` (24), named by AC: AC1 URL/state hash/expiry, telecaller 403, 503 unconfigured; AC2 exact exchange body, sealed key and secret, audit, no secrets in the page or the Settings view; AC3 unknown, missing, reused and expired state make no call, `access_denied`; AC4 `invalid_grant`, `invalid_client`, `invalid_request`, 5xx, bad shape and network error each called once, secret and code not logged; AC5 401, 402, 200 refresh with the tenant's Bearer key, unreadable key, network trouble, never connected; AC6 wipe and audit, telecaller 403.
+- `whatsapp-inbound.test.ts` updated to the new fields (`wasiStatus`).
+- All passed on the first run. CRM 198/198 (15 files). `tsc` clean; `next build` passes.
+- Not yet tested against live Wasi: needs `WASI_PARTNER_SECRET` and the registered callback URL.
