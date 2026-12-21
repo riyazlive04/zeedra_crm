@@ -152,7 +152,8 @@ export async function sendWhatsApp(opts: {
     const payload = metaTemplate
       ? { to: opts.phone, type: "template", template: metaTemplate.name, params: metaTemplate.params }
       : buttons.length
-        ? { to: opts.phone, type: "interactive", body: body.slice(0, 1024), buttons: buttons.map((title, i) => ({ id: `b${i}`, title: title.slice(0, 20) })) }
+        ? { to: opts.phone, type: "interactive", body: body.slice(0, 1024), // Cut by characters, not UTF-16 units (no split emoji); Meta refuses duplicate titles.
+          buttons: [...new Set(buttons.map((t) => Array.from(t).slice(0, 20).join("")))].map((title, i) => ({ id: `b${i}`, title })) }
         : { to: opts.phone, type: "text", body };
     r = await sendViaWasi(opts.orgId, payload);
     // Flip once: only a connection still marked connected changes, so the UI shows Reconnect / Payment needed.

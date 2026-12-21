@@ -113,6 +113,16 @@ describe("W4 AC1: documented request shapes with the tenant's bearer key; 201 st
     expect((await stored(r.id)).body).toBe(`${longBody}\n\n1. Yes\n2. Call me back tomorrow please\n3. Later`);
   });
 
+  it("W4 AC1: button titles are cut by character (no split emoji) and never duplicated", async () => {
+    const orgId = await connectedOrg();
+    const emoji = "Book a site visit 🌞🌞"; // 18 letters + 2 emoji = 20 characters, 22 UTF-16 units
+    await sendWhatsApp({ orgId, phone: PHONE, body: "Pick one", buttons: [emoji, "Call me back tomorrow please", "Call me back tomorrow evening"] });
+    expect((sent().body as { buttons: unknown }).buttons).toEqual([
+      { id: "b0", title: emoji },
+      { id: "b1", title: "Call me back tomorro" },
+    ]);
+  });
+
   it("W4 AC1: an empty message is refused before anything is stored or sent", async () => {
     const orgId = await connectedOrg();
     await expect(sendWhatsApp({ orgId, phone: PHONE, body: "   " })).rejects.toThrow(/empty/);

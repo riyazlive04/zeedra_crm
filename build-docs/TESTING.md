@@ -103,3 +103,4 @@
 - `tests/whatsapp-inbound.test.ts`: legacy helper and Settings 409 tests dropped (code removed); connection helper now `wasiStatus === "connected"` only; pipeline tests unchanged.
 - One failure, a test bug: AC4 returned the same wamid for two sends, which the unique `providerId` rejects; Meta ids are unique, so the stub now returns two.
 - CRM 247/247 (16 files). `tsc` clean. `next build` passes (only the existing jose Edge-runtime warning).
+- Review fixes on main: button titles are cut by character (no split emoji) and de-duplicated; new test. CRM 248/248. `tsc` clean except stale `.next/types` for the deleted route (the user's dev server was running; the next build regenerates them).

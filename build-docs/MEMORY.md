@@ -18,6 +18,8 @@
 - 2026-12-21: Zeedra-on-Wasi decisions: remove the gateway (W1); retire the CRM's own Facebook Lead Ads for Wasi's leads (W6); **remove paste-a-token WhatsApp mode now** (W4), since Zeedra holds no Meta tokens; **process Wasi webhooks before answering 200**, so a failure makes Wasi retry; the handover lives at `build-docs/wasi-handover.md`.
 - 2026-12-21: W2: new organisations no longer see the paste-a-token form; it stays visible only for organisations that already saved one, until W4 removes it.
 - 2026-12-21: W3: Wasi account notices (account_update) are shown in Settings only, not the inbox, since inbox users cannot act on them.
+- 2026-12-21: User asked for "F1–F8 end to end with 6–7 agents". Clarified: F1–F8 was the removed gateway plan; user chose W4–W6 on Wasi, and 6–7 agents despite the conflict risk. Setup: 3 builders in separate git worktrees (own test DB) with strict file ownership, 3 independent reviewers, 1 end-to-end test agent after merge; the orchestrator merges in order W4 → W5 → W6.
+- 2026-12-21: Wasi send contract (from /developers): buttons are {id,title} objects; template sends have no language field and params must match exactly; 202 body and X-RateLimit-Reset format undocumented; no idempotency key for sends.
 - Open, for the Wasi session: partner account creation; partner billing; Embedded Signup from Zeedra's domain; Facebook Pages in the partner flow; a revoke endpoint; per-key rate limits; Wasi `id` in `message.status`; media download.
 
 ## Constraints and conventions
@@ -40,7 +42,6 @@
 
 ## Known issues
 - `next build` prints "Compiled with warnings": `jose` (imported by `src/lib/session.ts` in the middleware) references `CompressionStream`, which Edge doesn't support. This predates the Wasi work; the build succeeds.
-- WhatsApp webhook `verifyMetaSignature` accepts unsigned requests when `WHATSAPP_APP_SECRET` is empty (it is empty in local `.env`). Fixed for WASI in F1; the legacy route still needs `WHATSAPP_APP_SECRET` set in production.
 - "Meta approved" template badge only checks that a name was typed; variables map by position in the body. Fixed by F5.
 - 2026-12-07: `git push` to riyazlive04/zeedra_crm fails with 403 for user Jesheeba; feature commits stay local until access is granted.
 - Shadows on the 2D map are projected onto every zone-height plane and are not clipped to roof outlines.
