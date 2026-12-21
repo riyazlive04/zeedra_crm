@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { isWhatsAppConnected, waConnectionSelect } from "@/lib/wa-connection";
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
@@ -14,7 +15,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
   const f = await db.flow.findFirst({ where: { id, organizationId: session.orgId } });
   if (!f) notFound();
   const [org, rules, live] = await Promise.all([
-    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { waPhoneNumberId: true, waAccessToken: true } }),
+    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: waConnectionSelect }),
     db.automationRule.findMany({ where: { organizationId: session.orgId, active: true }, select: { id: true, name: true, trigger: true, actions: true } }),
     db.flow.findMany({ where: { organizationId: session.orgId, active: true, id: { not: f.id } }, select: { id: true, name: true, graph: true } }),
   ]);
@@ -29,7 +30,7 @@ export default async function FlowPage({ params }: { params: Promise<{ id: strin
   return (
     <FlowEditor
       canEdit={can(session, "automations:manage")}
-      connected={!!(org.waPhoneNumberId && org.waAccessToken)}
+      connected={isWhatsAppConnected(org)}
       rules={waRules}
       otherFlows={otherFlows}
       init={{ id: f.id, name: f.name, active: f.active, graph: parseGraph(f.graph), settings: parseSettings(f.settings) }}

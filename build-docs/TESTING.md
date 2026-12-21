@@ -65,3 +65,9 @@
 - Covered: text, template and interactive pass-through; idempotent replay, key reused with a different body, two identical requests at once giving one send; network failure is final for its key; tenant isolation across client apps (404); NOT_CONNECTED 409; 7 validation cases; Meta 131047 passed through; 190 sets TOKEN_INVALID and emits an event without the token. Test number: number/WABA check, encrypted token, reconnect updates, refused when Meta rejects the token or another org owns the number.
 - First run: 2 failures, caused by the tests. Their fetch stub handed back one `Response` object for every call, and a body can only be read once. Fixed by creating a fresh response per call; the code under test was unchanged.
 - WASI `tsc` clean.
+
+### CRM F3 crm-wasi-connection, without Connect/Disconnect (2026-12-21)
+- CRM tests now have a throwaway SQLite database (`tests/global-setup.ts` → `prisma/test.db`), and `server-only` is aliased to an empty module for tests.
+- `tests/wasi-connection.test.ts` 13: signature (fresh, wrong secret, ±6 min, secret unset, route 401), id/header mismatch 400, connection.created/updated/removed, event replay ignored, unknown org ignored, malformed payload 400 and not recorded; inbound through the real pipeline (lead created, reused, wamid stored once); receipts never downgrade and never touch another org's message; settings form refused (409) for a WASI org.
+- First run: 1 failure. A malformed connection payload made the route throw (ZodError) instead of answering. Fixed in the route (`safeParse` → 400 with details); the test's expected status changed from 500 to 400, and what it checks stayed the same.
+- Regression: full CRM suite 173/173 (160 existing). `tsc` clean.

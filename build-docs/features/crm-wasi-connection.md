@@ -5,17 +5,18 @@ Show the WASI connection inside the CRM: a Connect button, the live status, and 
 
 ## Architecture
 - **Environment variables** (CRM): `WASI_URL`, `WASI_API_KEY` and `WASI_SIGNING_SECRET`.
-- **`src/lib/wasi.ts`:** `wasiFetch(path, body)`, which signs requests as F1 describes and has a 15-second timeout, plus `verifyWasiEvent(raw, headers)`.
+- **`src/lib/wasi.ts`:** `wasiPost(path, body, headers)`, which signs requests as F1 describes and has a 15-second timeout, plus `verifyWasiEvent(raw, headers)`.
 - **Schema migration on `Organization`:**
-  - Add `waProvider` (`NONE`|`WASI`|`LEGACY`), `waDisplayPhone`, `waVerifiedName`, `waStatus`, `waQuality` and `waConnectedAt`.
-  - Keep `waPhoneNumberId`; the existing webhook routing needs it during the transition.
-  - `waAccessToken` is used only when `LEGACY`.
-- **`POST /api/whatsapp/connect`** (`settings:manage`): creates a WASI session and returns the URL. The browser opens it.
-- **`POST /api/whatsapp/disconnect`** (`settings:manage`): calls WASI, then clears the fields. Requires an audit entry and a confirm dialog.
-- **`POST /api/wasi/events`:**
-  - Checks the signature and timestamp, then de-duplicates by `X-Wasi-Event-Id` (new `ProcessedEvent` table, primary key = event id).
-  - `connection.created|updated|removed` update the Organization and notify the owner.
-  - `message.*`, `template.*` and `account.*` are handled in F4, F5 and F7.
+  - Add `waProvider` (`NONE`|`WASI`), `waDisplayPhone`, `waVerifiedName`, `waStatus`, `waQuality` and `waConnectedAt`.
+  - Keep `waPhoneNumberId` and `waBusinessId`, which WASI events fill. Legacy direct mode = `NONE` with a saved token.
+  - **`isWhatsAppConnected(org)`** in `src/lib/wa-connection.ts` replaces the four separate copies of that check.
+- **`POST /api/whatsapp/connect` and `/disconnect`** (`settings:manage`): built with F2 (they need Embedded Signup). Until then, the test number is connected with WASI's `connect:test` script.
+- **`POST /api/webhooks/wasi`** (under the middleware's public `/api/webhooks` prefix):
+  - Checks the signature and timestamp; the body's `id` must match `X-Wasi-Event-Id`.
+  - De-duplicates with the `ProcessedWasiEvent` table. The id is recorded **after** processing, so if processing fails WASI's redelivery is processed. Ids older than 7 days are purged by `/api/cron/run`.
+  - `connection.created|updated` sets `waProvider=WASI`, the status fields and the IDs, and wipes any legacy token. `connection.removed` sets `NONE` and `DISCONNECTED`.
+  - `message.received|status` go to `processWaChange` in `src/lib/whatsapp-inbound.ts`, the code moved unchanged from the legacy webhook. Added check: a receipt only updates a message of the same organisation.
+  - Owner notifications are deferred to F7.
 - **Settings → Integrations UI:**
   - The Connect WhatsApp button, then a status card: number, verified name, quality, connected since, and Disconnect.
   - The legacy manual form stays behind an "Advanced (legacy)" toggle for Zeedra's own number until App Review passes.

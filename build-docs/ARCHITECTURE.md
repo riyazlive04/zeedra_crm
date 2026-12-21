@@ -8,10 +8,11 @@ App-wide architecture: see [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). Th
   - WASI owns everything Meta-facing: Embedded Signup, token exchange, the webhook, Graph API calls, and template and media proxying.
   - The CRM owns business data: leads, messages, templates, automations, nurture. It never calls Meta for WASI tenants.
 - **CRM → WASI:** REST `/v1/...` authenticated with an API key plus an HMAC (`X-Wasi-Timestamp`, `X-Wasi-Signature`), with idempotency keys on sends.
-- **WASI → CRM:** signed events to `/api/wasi/events` through an outbox with retries. Types: `connection.*`, `message.received`, `message.status`, `template.status`, `account.health`. De-duplicated by `X-Wasi-Event-Id`.
+- **WASI → CRM:** signed events to `/api/webhooks/wasi` through an outbox with retries. Types: `connection.*`, `message.received`, `message.status`, `template.status`, `account.health`. De-duplicated by `X-Wasi-Event-Id`.
 - **Tenant mapping:** `ClientApp` + `externalOrgId` (CRM `Organization.id`) → `Connection` (WABA, phone number id, token).
 - **One inbound pipeline:** `processWaChange(orgId, value)` in the CRM is used by both the legacy webhook and WASI events.
-- **Transport per org:** `Organization.waProvider` is `WASI` | `LEGACY` (direct token, only until App Review passes) | `NONE` (simulated, wa.me fallback).
+- **Transport per org:** `Organization.waProvider` is `WASI` or `NONE`. `NONE` with a saved token means legacy direct mode (only until App Review passes); without a token, messages are simulated with a wa.me fallback.
+- **CRM receiver:** `/api/webhooks/wasi`, under the middleware's public `/api/webhooks` prefix.
 
 ## Shading subsystem
 - `src/lib/solar/shading.ts`: pure TS, no DOM. Projection (lat/lng → local metres), layout (`buildScene`), sun position, ray casting, `instantShading`, `shadowPolygons`, `annualAnalysis`.

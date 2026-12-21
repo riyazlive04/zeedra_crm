@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isWhatsAppConnected, waConnectionSelect } from "@/lib/wa-connection";
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { leadScope } from "@/lib/services/leads";
@@ -18,7 +19,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       select: { leadId: true, body: true, direction: true, status: true, createdAt: true, lead: { select: { id: true, name: true, code: true, phone: true, temperature: true } } },
     }),
     db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true }, orderBy: { name: "asc" } }),
-    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { waPhoneNumberId: true, waAccessToken: true } }),
+    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: waConnectionSelect }),
   ]);
 
   const convos = new Map<string, { leadId: string; body: string; direction: string; createdAt: string; unread: number; lead: (typeof messages)[number]["lead"] & object }>();
@@ -41,7 +42,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
           </Link>
         }
       />
-      <Inbox conversations={Array.from(convos.values())} templates={templates} initialLead={lead} connected={Boolean(org.waPhoneNumberId && org.waAccessToken)} />
+      <Inbox conversations={Array.from(convos.values())} templates={templates} initialLead={lead} connected={isWhatsAppConnected(org)} />
     </div>
   );
 }

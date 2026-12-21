@@ -46,7 +46,7 @@ CRM ──signed API (send, templates, media)──▶ WASI ──Graph API (ten
 | F0 | Meta Tech Provider setup | Business verification, app, Embedded Signup config, webhook, App Review. Nothing works without it. | [wasi-meta-setup](features/wasi-meta-setup.md) |
 | F1 | WASI core | Service skeleton, client-app auth, Meta webhook receiver (fail-closed signature), signed outbox to the CRM with retries | [wasi-core](features/wasi-core.md) |
 | F2 | Tenant onboarding (Embedded Signup v4) | Self-serve connection per tenant; token exchange, subscribe, register | [wasi-onboarding](features/wasi-onboarding.md) |
-| F3 | CRM connection | Connect/disconnect button, status in Settings, `/api/wasi/events` | [crm-wasi-connection](features/crm-wasi-connection.md) |
+| F3 | CRM connection | Connect/disconnect button, status in Settings, `/api/webhooks/wasi` | [crm-wasi-connection](features/crm-wasi-connection.md) |
 | F4 | Messaging through WASI | Send, receive and status updates for connected tenants; reuses the existing CRM pipeline | [wasi-messaging](features/wasi-messaging.md) |
 | F5 | Template sync | Create and submit templates from the CRM; real Meta status; correct variable mapping (needed for App Review) | [template-sync](features/template-sync.md) |
 | F6 | Inbound media | Customers send EB-bill photos and documents; today shown as `[image message]` | [inbound-media](features/inbound-media.md) |
@@ -62,7 +62,7 @@ CRM ──signed API (send, templates, media)──▶ WASI ──Graph API (ten
 - **Then:** F6 → F7 → F8.
 - **Reordered 2026-12-21 (user's choice):** after F1, build the send path first on Meta's test number, before F2.
   1. **F4 (WASI side):** send endpoint, plus `connect-test-number` script that registers a connection by hand.
-  2. **F3 (CRM side, without Connect/Disconnect buttons):** signed `/api/wasi/events`, the org's connection status, and the shared inbound pipeline.
+  2. **F3 (CRM side, without Connect/Disconnect buttons):** signed `/api/webhooks/wasi`, the org's connection status, and the shared inbound pipeline.
   3. **F4 (CRM side):** `sendWhatsApp` sends through WASI.
   4. **F2**, then F3's Connect/Disconnect UI.
 - **Each feature:** design doc → implement → tests (Graph API and CRM mocked with `fetch` stubs) → regression (`tests/*.test.ts` in both apps) → docs → commit → push.

@@ -23,7 +23,7 @@ describe("AC6: dispatcher", () => {
     expect(await dispatchDue()).toEqual({ delivered: 1, failed: 0 });
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://crm.test/api/wasi/events");
+    expect(url).toBe("https://crm.test/api/webhooks/wasi");
     const headers = init!.headers as Record<string, string>;
     const body = init!.body as string;
     expect(headers["x-wasi-event-id"]).toBe("msg:wamid.A");

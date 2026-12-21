@@ -10,7 +10,7 @@ export async function resetDb() {
   await db.clientApp.deleteMany();
 }
 
-export async function createClient(eventsUrl = "https://crm.test/api/wasi/events") {
+export async function createClient(eventsUrl = "https://crm.test/api/webhooks/wasi") {
   const apiKey = `wasi_${crypto.randomBytes(12).toString("hex")}`;
   const secret = crypto.randomBytes(16).toString("hex");
   const app = await db.clientApp.create({ data: { name: "CRM", eventsUrl, apiKeyHash: sha256Hex(apiKey), signingSecretEnc: encrypt(secret) } });

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { whatsappView } from "@/lib/wa-connection";
 import clsx from "clsx";
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -107,7 +108,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               appUrl={appUrl}
               apiKey={org.apiKey}
               orgSlug={org.slug}
-              whatsapp={{ phoneNumberId: org.waPhoneNumberId, businessId: org.waBusinessId, connected: Boolean(org.waPhoneNumberId && org.waAccessToken) }}
+              whatsapp={whatsappView(org)}
               ai={aiEnabled()}
               googleOAuth={googleConfigured()}
               googleEmail={me.googleEmail}

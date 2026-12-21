@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { runScheduledAutomations } from "@/lib/automation/engine";
 import { runNurture } from "@/lib/nurture/engine";
 import { syncAllMetaLeads } from "@/lib/services/meta-leads";
+import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -24,6 +25,8 @@ async function handler(req: NextRequest) {
   const summary = await runScheduledAutomations();
   const meta = await syncAllMetaLeads();
   const nurture = await runNurture();
+  // WASI redelivers for at most 72 h, so a week of processed event ids is plenty.
+  await db.processedWasiEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 24 * 3600_000) } } });
   return NextResponse.json({ ok: true, ...summary, ...meta, ...nurture, ms: Date.now() - started });
 }
 

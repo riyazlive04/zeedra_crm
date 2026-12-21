@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { whatsappView } from "@/lib/wa-connection";
+import { ApiError } from "@/lib/errors";
 import type { Prisma } from "@prisma/client";
 import { route, parseBody } from "@/lib/api";
 import { db } from "@/lib/db";
@@ -14,7 +16,7 @@ export const GET = route("settings:manage", async ({ session }) => {
     org: { name: org.name, slug: org.slug, phone: org.phone, email: org.email, address: org.address, gstin: org.gstin, logoUrl: org.logoUrl, plan: org.plan },
     settings: parseSettings(org.settings),
     apiKey: org.apiKey,
-    whatsapp: { phoneNumberId: org.waPhoneNumberId, businessId: org.waBusinessId, connected: Boolean(org.waPhoneNumberId && org.waAccessToken) },
+    whatsapp: whatsappView(org),
     integrations: { ai: aiEnabled(), googleOAuth: googleConfigured() },
   };
 });
@@ -42,6 +44,8 @@ export const PATCH = route("settings:manage", async ({ req, session }) => {
   const data: Prisma.OrganizationUpdateInput = { ...(body.org ?? {}) };
   if (body.settings) data.settings = { ...parseSettings(org.settings), ...body.settings } as unknown as Prisma.InputJsonValue;
   if (body.whatsapp) {
+    // The token lives in WASI for WASI organisations; a manual form save must not silently replace that connection.
+    if (org.waProvider === "WASI") throw new ApiError(409, "WhatsApp is connected through WASI. Disconnect it before entering credentials manually.");
     data.waPhoneNumberId = body.whatsapp.phoneNumberId || null;
     data.waBusinessId = body.whatsapp.businessId || null;
     // Empty token field = keep existing token (it is never sent back to the browser).

@@ -19,6 +19,7 @@ import { PROJECT_STAGES } from "@/lib/defaults";
 import { humanize, templateVariables, renderTemplate, formatINR } from "@/lib/text";
 import { useEffect } from "react";
 import type { PlanDef } from "@/lib/billing/plans";
+import type { WhatsAppView } from "@/lib/wa-connection";
 
 function useSaver() {
   const router = useRouter();
@@ -854,7 +855,7 @@ export function IntegrationsPanel({
   appUrl: string;
   apiKey: string;
   orgSlug: string;
-  whatsapp: { phoneNumberId: string | null; businessId: string | null; connected: boolean };
+  whatsapp: WhatsAppView;
   meta: MetaLeadsState;
   ai: boolean;
   googleOAuth: boolean;
@@ -881,7 +882,34 @@ export function IntegrationsPanel({
         </div>
       )}
       <Card>
-        <CardHeader title="WhatsApp Cloud API (Meta)" subtitle="Automated and manual WhatsApp from your business number" icon={<MessageCircle className="h-4 w-4" />} action={status(whatsapp.connected)} />
+        <CardHeader
+          title="WhatsApp Cloud API (Meta)"
+          subtitle="Automated and manual WhatsApp from your business number"
+          icon={<MessageCircle className="h-4 w-4" />}
+          action={status(whatsapp.connected, "Connected", whatsapp.provider === "WASI" && whatsapp.status ? humanize(whatsapp.status) : "Not connected")}
+        />
+        {whatsapp.provider === "WASI" ? (
+          <div className="space-y-3 p-5 text-sm">
+            <dl className="grid gap-3 sm:grid-cols-3">
+              <div>
+                <dt className="text-xs text-slate-500">Number</dt>
+                <dd className="font-medium">{whatsapp.displayPhone ?? whatsapp.phoneNumberId}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Business name on WhatsApp</dt>
+                <dd className="font-medium">{whatsapp.verifiedName ?? "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Quality rating</dt>
+                <dd className="font-medium">{whatsapp.quality ? humanize(whatsapp.quality) : "—"}</dd>
+              </div>
+            </dl>
+            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              Connected through our WhatsApp service. Messages, replies and delivery ticks flow automatically; no token or webhook setup is needed here.
+              {whatsapp.status === "TOKEN_INVALID" && " Meta no longer accepts this connection's access. Messages will fail until it is reconnected."}
+            </p>
+          </div>
+        ) : (
         <div className="space-y-4 p-5">
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Phone number ID">
@@ -905,6 +933,7 @@ export function IntegrationsPanel({
             </Button>
           </div>
         </div>
+        )}
       </Card>
 
       <MetaLeadsCard appUrl={appUrl} meta={meta} />

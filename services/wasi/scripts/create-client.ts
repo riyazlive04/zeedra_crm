@@ -1,5 +1,5 @@
 // Registers a client app (e.g. the CRM) and prints its credentials once.
-// Usage: npm run client:create -- "Zeedra CRM" https://crm.example.com/api/wasi/events
+// Usage: npm run client:create -- "Zeedra CRM" https://crm.example.com/api/webhooks/wasi
 import crypto from "node:crypto";
 import { db } from "../src/lib/db";
 import { encrypt, sha256Hex } from "../src/lib/crypto";

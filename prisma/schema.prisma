@@ -35,6 +35,13 @@ model Organization {
   waPhoneNumberId String?
   waAccessToken   String?
   waBusinessId    String?
+  // WhatsApp through WASI (our Tech Provider service). NONE + a saved token above = legacy direct mode.
+  waProvider      String    @default("NONE") // NONE | WASI
+  waStatus        String? // WASI connection status: CONNECTED | TOKEN_INVALID | RESTRICTED | DISCONNECTED
+  waDisplayPhone  String?
+  waVerifiedName  String?
+  waQuality       String?
+  waConnectedAt   DateTime?
   // Meta Lead Ads (Facebook & Instagram): the connected Page and its Page access token
   metaPageId        String? // one Page per org — enforced when connecting
   metaPageName      String?
@@ -626,6 +633,14 @@ model MessageTemplate {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, key])
+}
+
+/// WASI events already applied (X-Wasi-Event-Id): a redelivered event is acknowledged without processing it again.
+model ProcessedWasiEvent {
+  id        String   @id
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
 }
 
 model WhatsAppMessage {

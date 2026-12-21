@@ -19,7 +19,7 @@ Connected tenants send and receive real WhatsApp messages, and everything that a
   - `NONE` → `SIMULATED` (unchanged)
 - **Inbound:** WASI's `message.received` and `message.status` events carry Meta's raw `value` object.
   - The CRM moves the body of today's webhook loop (`src/app/api/webhooks/whatsapp/route.ts` lines 50–81) into `src/lib/whatsapp-inbound.ts` as `processWaChange(orgId, value)`.
-  - The legacy webhook and `/api/wasi/events` both call it, so there is one pipeline.
+  - The legacy webhook and `/api/webhooks/wasi` both call it, so there is one pipeline.
 
 ## Impact map
 - `src/lib/whatsapp.ts` (transport branch), the new `src/lib/whatsapp-inbound.ts`, and the slimmed-down `src/app/api/webhooks/whatsapp/route.ts`.

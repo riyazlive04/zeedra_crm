@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isWhatsAppConnected, waConnectionSelect } from "@/lib/wa-connection";
 import { notFound } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowLeft } from "lucide-react";
@@ -17,7 +18,7 @@ export default async function PlatformClient({ params }: { params: Promise<{ org
   const since30 = new Date(Date.now() - 30 * 86_400_000);
   const org = await db.organization.findUnique({
     where: { id: orgId },
-    select: { id: true, name: true, slug: true, email: true, phone: true, address: true, gstin: true, plan: true, billingStatus: true, trialEndsAt: true, subscribedAt: true, suspendedAt: true, suspendedReason: true, createdAt: true, waPhoneNumberId: true },
+    select: { id: true, name: true, slug: true, email: true, phone: true, address: true, gstin: true, plan: true, billingStatus: true, trialEndsAt: true, subscribedAt: true, suspendedAt: true, suspendedReason: true, createdAt: true, ...waConnectionSelect },
   });
   if (!org) notFound();
   const [users, leads, leads30, quotes, projects, log] = await Promise.all([
@@ -83,7 +84,7 @@ export default async function PlatformClient({ params }: { params: Promise<{ org
         <ClientActions
           org={{
             id: org.id, name: org.name, plan: org.plan, billingStatus: org.billingStatus, trialEndsAt: org.trialEndsAt?.toISOString() ?? null,
-            suspended: !!org.suspendedAt, isOwnCompany: org.id === admin.orgId, ownerEmail: owner?.email ?? null, whatsappConnected: !!org.waPhoneNumberId,
+            suspended: !!org.suspendedAt, isOwnCompany: org.id === admin.orgId, ownerEmail: owner?.email ?? null, whatsappConnected: isWhatsAppConnected(org),
           }}
           plans={Object.values(PLANS).map((p) => ({ id: p.id, name: p.name, seatLimit: p.seatLimit }))}
           planName={isPlanId(org.plan) ? PLANS[org.plan].name : org.plan}

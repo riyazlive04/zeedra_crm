@@ -62,7 +62,7 @@ SQLite is for local development only. It does not work on Vercel.
 
 1. Use a new Postgres database, not the CRM's. Set the variables from `services/wasi/.env.example`. Generate `WASI_ENC_KEY` once and back it up: if it's lost, every tenant has to reconnect. The service won't start without it.
 2. Vercel: create a second project with root directory `services/wasi`. Its `vercel-build` script switches to Postgres, applies migrations and builds. Docker/VPS: `npm ci && node ../../scripts/set-db-provider.mjs postgresql prisma/schema.prisma && npx prisma migrate deploy && npm run build && npm start` (port 3100).
-3. Register the CRM as a client app: `npm run client:create -- "Zeedra CRM" https://<crm-domain>/api/wasi/events`. Put the printed `WASI_API_KEY` and `WASI_SIGNING_SECRET` into the CRM's environment. They're shown only once.
+3. Register the CRM as a client app: `npm run client:create -- "Zeedra CRM" https://<crm-domain>/api/webhooks/wasi`. Put the printed `WASI_API_KEY` and `WASI_SIGNING_SECRET` into the CRM's environment. They're shown only once.
 4. In the Meta App Dashboard, set the webhook to `https://<wasi-domain>/api/meta/webhook` with `META_VERIFY_TOKEN`.
 5. Call `/api/cron/dispatch` every minute with `Authorization: Bearer $CRON_SECRET` (cron-job.org, a GitHub Action or crontab). It retries deliveries to the CRM that failed.
 6. Check: `GET /api/health` returns `{"ok":true}`.

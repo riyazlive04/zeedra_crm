@@ -1,4 +1,5 @@
 import { requirePageSession } from "@/lib/auth";
+import { isWhatsAppConnected, waConnectionSelect } from "@/lib/wa-connection";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { PageHeader } from "@/components/ui";
@@ -11,7 +12,7 @@ export default async function NurturePage({ searchParams }: { searchParams: Prom
   const { tab } = await searchParams;
   const since = new Date(Date.now() - 30 * 86400000);
   const [org, flows, runCounts, templates, msgStats, inbound, optedOut] = await Promise.all([
-    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { waPhoneNumberId: true, waAccessToken: true } }),
+    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: waConnectionSelect }),
     db.flow.findMany({ where: { organizationId: session.orgId }, orderBy: { updatedAt: "desc" }, select: { id: true, name: true, description: true, active: true, updatedAt: true, graph: true } }),
     db.flowRun.groupBy({ by: ["flowId", "status"], where: { organizationId: session.orgId }, _count: true }),
     db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true, body: true, metaTemplateName: true }, orderBy: { name: "asc" } }),
@@ -44,7 +45,7 @@ export default async function NurturePage({ searchParams }: { searchParams: Prom
       <PageHeader title="WhatsApp Nurture" subtitle="Mind-map journeys that talk to leads on WhatsApp, branch on their replies and hand hot leads to your team. Broadcasts and analytics live here too." />
       <NurtureHome
         initialTab={tab === "broadcasts" || tab === "analytics" ? tab : "flows"}
-        connected={!!(org.waPhoneNumberId && org.waAccessToken)}
+        connected={isWhatsAppConnected(org)}
         canEdit={can(session, "automations:manage")}
         flows={flowRows}
         templates={templates}

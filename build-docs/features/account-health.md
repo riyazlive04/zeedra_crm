@@ -13,7 +13,7 @@ Meta limits or blocks numbers with poor quality. Tenants and the platform admin 
   - The platform admin's org page shows the same fields.
 
 ## Impact map
-- CRM: Organization migration (one field), `/api/wasi/events`, `settings-panels.tsx`, `components/whatsapp/inbox.tsx`, `app/platform/[orgId]/page.tsx`, and `lib/activity.ts` (notify).
+- CRM: Organization migration (one field), `/api/webhooks/wasi`, `settings-panels.tsx`, `components/whatsapp/inbox.tsx`, `app/platform/[orgId]/page.tsx`, and `lib/activity.ts` (notify).
 - WASI: webhook handler and cron.
 
 ## Edge cases and failure modes

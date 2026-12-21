@@ -45,3 +45,9 @@ _(one entry per feature commit)_
 - `POST /v1/tenants/{externalOrgId}/messages`: authenticated, validated, idempotent send through the tenant's token; Meta errors passed through; token loss sets `TOKEN_INVALID` and sends `connection.updated`.
 - `SendRecord` model + Postgres migration; cron purges keys older than 24 h.
 - `npm run connect:test`: registers Meta's test number for an organisation (development and App Review only).
+
+## CRM F3 crm-wasi-connection, without Connect/Disconnect (2026-12-21)
+- `POST /api/webhooks/wasi`: signed WASI events, de-duplicated by event id (`ProcessedWasiEvent`, purged after 7 days by `/api/cron/run`); connection events set `waProvider`, `waStatus`, number, name, quality.
+- Inbound handling moved to `src/lib/whatsapp-inbound.ts` (`processWaChange`) and shared with the legacy webhook; receipts are now scoped to the receiving organisation.
+- `isWhatsAppConnected` / `whatsappView` replace 4 copies of the check; Settings shows the WASI connection card; manual credentials refused while on WASI.
+- Organization fields + `ProcessedWasiEvent` with a Postgres migration; CRM tests get a throwaway SQLite database.
