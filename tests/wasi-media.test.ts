@@ -4,6 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // W8 wasi-media: build-docs/features/wasi-media.md AC1–AC3. Media contract: build-docs/wasi-answers-2026-12-21.md §3 #6.
 const session = { orgId: "", userId: "u1", role: "OWNER" };
 vi.mock("@/lib/auth", () => ({ requireApiSession: async () => session }));
+// A flow that takes `slowFlowMs` of (fake) clock time before the webhook's file try.
+const slow = vi.hoisted(() => ({ ms: 0 }));
+vi.mock("@/lib/nurture/engine", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/lib/nurture/engine")>();
+  return {
+    ...m,
+    handleInboundForFlows: (async (...args: Parameters<typeof m.handleInboundForFlows>) => {
+      if (slow.ms) vi.setSystemTime(Date.now() + slow.ms);
+      return m.handleInboundForFlows(...args);
+    }) as typeof m.handleInboundForFlows,
+  };
+});
 
 import { NextRequest } from "next/server";
 import { POST as webhook } from "@/app/api/webhooks/wasi/[orgId]/route";
@@ -11,7 +23,7 @@ import { GET as mediaRoute } from "@/app/api/whatsapp/media/[id]/route";
 import { GET as messagesRoute } from "@/app/api/leads/[id]/messages/route";
 import { db } from "@/lib/db";
 import { seal } from "@/lib/secret-box";
-import { MEDIA_MAX_BYTES, MEDIA_RETRY_LIMIT, retryPendingMedia } from "@/lib/wasi-media";
+import { backoffMinutes, downloadMedia, MEDIA_MAX_BYTES, retryPendingMedia } from "@/lib/wasi-media";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 
 const KEY = "wasi_live_TENANT_KEY";
@@ -68,6 +80,8 @@ const received = (messageId: string, media: Record<string, unknown> | null, body
 const photo = (caption: string | null = "My EB bill") => ({ kind: "image", mime_type: "image/jpeg", filename: null, caption });
 const mediaOf = (providerId: string) => db.whatsAppMedia.findFirstOrThrow({ where: { message: { providerId } } });
 const serve = (id: string) => mediaRoute(new NextRequest(`https://crm.test/api/whatsapp/media/${id}`), { params: Promise.resolve({ id }) });
+/** Moves every pending row's last attempt back by `minutes` (default: past any backoff). */
+const age = (minutes = 7 * 60) => db.whatsAppMedia.updateMany({ where: { status: "pending" }, data: { updatedAt: new Date(Date.now() - minutes * 60_000) } });
 const bytesOf = async (res: Response) => new Uint8Array(await res.arrayBuffer());
 
 beforeEach(async () => {
@@ -86,6 +100,8 @@ beforeEach(async () => {
   orgId = session.orgId = await newOrg(connected());
 });
 afterEach(() => {
+  slow.ms = 0;
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -118,7 +134,7 @@ describe("W8 AC1: a photo message stores the file and shows it in the thread; th
     const res = await messagesRoute(new NextRequest(`https://crm.test/api/leads/${lead.id}/messages`), { params: Promise.resolve({ id: lead.id }) });
     const [msg] = (await res.json()) as { body: string; media: Record<string, unknown> }[];
     expect(msg.body).toBe("My EB bill");
-    expect(msg.media).toEqual({ id: expect.any(String), kind: "image", mimeType: "image/jpeg", filename: null, status: "stored" });
+    expect(msg.media).toEqual({ id: expect.any(String), kind: "image", mimeType: "image/jpeg", filename: null, status: "stored", attempts: 0 });
 
     const served = await serve(msg.media.id as string);
     expect(served.status).toBe(200);
@@ -181,6 +197,14 @@ describe("W8 AC1: a photo message stores the file and shows it in the thread; th
     expect(s.pulls).toBeLessThanOrEqual(12); // stopped just past 10 MB, not all 20
   });
 
+  it("W8 AC1: Content-Length under the cap but the stream runs past 10 MB → cut off past the cap → too_large", async () => {
+    const { s, stream } = counted(20);
+    stubFetch({ status: 200, stream, headers: { "content-length": "1000" } });
+    await deliver(received("wamid.LIE", { kind: "video", mime_type: "video/mp4", filename: null, caption: null }, null, "video"));
+    expect(await mediaOf("wamid.LIE")).toMatchObject({ status: "too_large", data: null });
+    expect(s.pulls).toBeLessThanOrEqual(12);
+  });
+
   it("W8 AC1: a too_large file is streamed from Wasi on demand with the tenant key, as an attachment", async () => {
     stubFetch({ status: 200, stream: counted(20).stream, headers: { "content-length": String(MEDIA_MAX_BYTES * 2) } });
     await deliver(received("wamid.BIG3", { kind: "video", mime_type: "video/mp4", filename: "roof.mp4", caption: null }, null, "video"));
@@ -197,6 +221,18 @@ describe("W8 AC1: a photo message stores the file and shows it in the thread; th
     expect(await bytesOf(res)).toEqual(small);
     expect((await db.whatsAppMedia.findUniqueOrThrow({ where: { id } })).data).toBeNull(); // never copied
   });
+
+  it("W8 AC1: streaming a too_large file: Wasi 410 → the row becomes expired and the route answers 410; 502 → 502", async () => {
+    stubFetch({ status: 200, stream: counted(20).stream, headers: { "content-length": String(MEDIA_MAX_BYTES * 2) } });
+    await deliver(received("wamid.BIG4", { kind: "video", mime_type: "video/mp4", filename: null, caption: null }, null, "video"));
+    const id = (await mediaOf("wamid.BIG4")).id;
+    stubFetch(wasiError(502, "media_download_failed"));
+    expect((await serve(id)).status).toBe(502);
+    expect(await mediaOf("wamid.BIG4")).toMatchObject({ status: "too_large" });
+    stubFetch(wasiError(410, "media_expired"));
+    expect((await serve(id)).status).toBe(410);
+    expect(await mediaOf("wamid.BIG4")).toMatchObject({ status: "expired" });
+  });
 });
 
 describe("W8 AC2: a download failure keeps the message and is retried later; an expired file is marked and retries stop", () => {
@@ -207,9 +243,10 @@ describe("W8 AC2: a download failure keeps the message and is retried later; an 
     expect(await mediaOf("wamid.F1")).toMatchObject({ status: "pending", attempts: 1, lastError: "http_502" });
 
     stubFetch(file());
-    expect(await retryPendingMedia()).toMatchObject({ wasiMediaRetried: 1, wasiMediaStored: 1 });
+    await age();
+    expect(await retryPendingMedia()).toMatchObject({ wasiMediaDue: 1, wasiMediaStored: 1, wasiMediaErrors: 0 });
     expect(await mediaOf("wamid.F1")).toMatchObject({ status: "stored", size: JPEG.byteLength, lastError: null });
-    expect(await retryPendingMedia()).toMatchObject({ wasiMediaRetried: 0 });
+    expect(await retryPendingMedia()).toMatchObject({ wasiMediaDue: 0 });
   });
 
   it("W8 AC2: 410 media_expired → expired, and the cron never asks again; the route answers 410", async () => {
@@ -233,16 +270,55 @@ describe("W8 AC2: a download failure keeps the message and is retried later; an 
     expect((await serve((await mediaOf("wamid.SLOW")).id)).status).toBe(404); // nothing to serve yet
   }, 15_000);
 
-  it("W8 AC2: network errors and 404 keep retrying until the limit, then the file is marked failed and left alone", async () => {
+  it("W8 AC2: the webhook's try is budgeted from arrival: after a 7.5 s flow there is no fetch and the row stays pending", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    slow.ms = 7_500;
+    stubFetch(file());
+    expect((await deliver(received("wamid.LATE", photo()))).status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await mediaOf("wamid.LATE")).toMatchObject({ status: "pending", attempts: 0 });
+  });
+
+  it("W8 AC2: retries back off (1, 2, 4 … 360 min) and never stop before the 30 days: no fetch inside the window, a fetch after it", async () => {
+    expect([0, 1, 5, 8, 9, 20].map(backoffMinutes)).toEqual([1, 2, 32, 256, 360, 360]);
     stubFetch(new TypeError("fetch failed"));
     await deliver(received("wamid.N1", photo()));
     expect(await mediaOf("wamid.N1")).toMatchObject({ status: "pending", attempts: 1, lastError: "TypeError" });
+    expect(await retryPendingMedia()).toMatchObject({ wasiMediaDue: 0 }); // tried a moment ago
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
     stubFetch(wasiError(404, "media_not_found"));
-    for (let i = 1; i < MEDIA_RETRY_LIMIT; i++) await retryPendingMedia();
-    expect(await mediaOf("wamid.N1")).toMatchObject({ status: "failed", attempts: MEDIA_RETRY_LIMIT, lastError: "http_404" });
-    const calls = fetchMock.mock.calls.length;
+    await db.whatsAppMedia.updateMany({ data: { attempts: 15 } });
+    await age(350); // inside the 360 min window
     await retryPendingMedia();
-    expect(fetchMock.mock.calls.length).toBe(calls);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await age(361);
+    expect(await retryPendingMedia()).toMatchObject({ wasiMediaDue: 1, wasiMediaStored: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await mediaOf("wamid.N1")).toMatchObject({ status: "pending", attempts: 16, lastError: "http_404" });
+  });
+
+  it("W8 AC2: a late failing attempt never overwrites a file another attempt already stored", async () => {
+    stubFetch(wasiError(502, "media_download_failed"));
+    await deliver(received("wamid.RACE", photo()));
+    const id = (await mediaOf("wamid.RACE")).id;
+    // While this attempt waits on Wasi, an overlapping one stores the file.
+    fetchMock = vi.fn(async () => {
+      await db.whatsAppMedia.update({ where: { id }, data: { status: "stored", data: new Uint8Array(JPEG), size: JPEG.byteLength } });
+      return new Response(JSON.stringify({ error: "media_download_failed" }), { status: 502 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await downloadMedia(id, 1_000)).toBe("skipped");
+    expect(await mediaOf("wamid.RACE")).toMatchObject({ status: "stored", attempts: 1, size: JPEG.byteLength });
+  });
+
+  it("W8 AC2: an unreadable tenant key → the org needs reconnecting, the row stays pending, nothing is fetched", async () => {
+    await db.organization.update({ where: { id: orgId }, data: { wasiApiKeyEnc: "not-a-sealed-key" } });
+    stubFetch(file());
+    expect((await deliver(received("wamid.K1", photo()))).status).toBe(200);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).wasiStatus).toBe("reconnect_needed");
+    expect(await mediaOf("wamid.K1")).toMatchObject({ status: "pending", attempts: 0, lastError: "no_key" });
   });
 
   it("W8 AC2: 401/402 flip the org's status without spending attempts; other orgs still get their files", async () => {
@@ -256,7 +332,8 @@ describe("W8 AC2: a download failure keeps the message and is retried later; an 
       (init.headers as Record<string, string>).authorization === `Bearer ${KEY}` ? new Response(JSON.stringify({ error: "payment_required" }), { status: 402 }) : new Response(new Uint8Array(JPEG), { status: 200 }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    expect(await retryPendingMedia()).toMatchObject({ wasiMediaRetried: 2, wasiMediaStored: 1 });
+    await age();
+    expect(await retryPendingMedia()).toMatchObject({ wasiMediaDue: 2, wasiMediaStored: 1 });
     expect((await db.organization.findUniqueOrThrow({ where: { id: orgId } })).wasiStatus).toBe("payment_needed");
     expect(await mediaOf("wamid.A1")).toMatchObject({ status: "pending", attempts: 1, lastError: "http_402" });
     expect(await mediaOf("wamid.B1")).toMatchObject({ status: "stored" });
@@ -267,6 +344,7 @@ describe("W8 AC2: a download failure keeps the message and is retried later; an 
     expect(fetchMock.mock.calls.length).toBe(before);
     await db.organization.update({ where: { id: orgId }, data: { wasiStatus: "connected" } });
     stubFetch(file());
+    await age();
     await retryPendingMedia();
     expect(await mediaOf("wamid.A1")).toMatchObject({ status: "stored" });
   });
@@ -281,11 +359,13 @@ describe("W8 AC2: a download failure keeps the message and is retried later; an 
     expect(fetchMock.mock.calls.length).toBe(calls);
   });
 
-  it("W8 AC2: the cron stops at its deadline and defers the rest", async () => {
+  it("W8 AC2: under 10 s before the cron deadline the file is deferred, not tried with a shrunken timeout", async () => {
     stubFetch(wasiError(502, "media_download_failed"));
     await deliver(received("wamid.DL", photo()));
     stubFetch(file());
-    expect(await retryPendingMedia(Date.now())).toMatchObject({ wasiMediaRetried: 1, wasiMediaDeferred: 1, wasiMediaStored: 0 });
+    await age();
+    expect(await retryPendingMedia(Date.now() + 9_000)).toMatchObject({ wasiMediaDue: 1, wasiMediaDeferred: 1, wasiMediaStored: 0 });
+    expect(await mediaOf("wamid.DL")).toMatchObject({ attempts: 1 });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -7,6 +7,8 @@ import { statusFromHttp, wasiFetch, WasiKeyError } from "@/lib/wasi";
 import { contentLength, mediaPath } from "@/lib/wasi-media";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 300; // a file over 10 MB streams from Wasi for as long as the download takes, up to this
+const HEADERS_TIMEOUT_MS = 60_000;
 
 // W8: a customer's file, for users who see the WhatsApp inbox and the lead. The sender's MIME type is never
 // trusted: only JPEG/PNG/WebP render inline, everything else downloads as application/octet-stream.
@@ -37,16 +39,21 @@ export const GET = route<{ id: string }>("whatsapp:send", async ({ session, para
     select: { organizationId: true, kind: true, mimeType: true, filename: true, status: true, data: true, message: { select: { providerId: true } } },
   });
   if (!m) throw notFound("File");
-  if (m.status === "stored" && m.data) return new Response(Buffer.from(m.data), { headers: fileHeaders(m, m.data.byteLength) });
+  if (m.status === "stored" && m.data) return new Response(m.data, { headers: fileHeaders(m, m.data.byteLength) });
   if (m.status === "expired") throw new ApiError(410, "File not available any more");
-  if (m.status !== "too_large" || !m.message.providerId) throw notFound("File"); // pending or failed
+  if (m.status !== "too_large" || !m.message.providerId) throw notFound("File"); // still pending
 
-  // Over the 10 MB cap: streamed from Wasi, never copied.
+  // Over the 10 MB cap: streamed from Wasi, never copied. The timeout covers waiting for Wasi's answer only, not the
+  // body: a big video may take longer, bounded by maxDuration, and stops when the user cancels.
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new DOMException("Wasi did not answer", "TimeoutError")), HEADERS_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await wasiFetch(m.organizationId, "GET", mediaPath(m.message.providerId), { timeoutMs: 60_000 });
+    res = await wasiFetch(m.organizationId, "GET", mediaPath(m.message.providerId), { signal: ac.signal });
   } catch (e) {
     throw new ApiError(502, e instanceof WasiKeyError ? e.message : "WhatsApp couldn't be reached. Try again.");
+  } finally {
+    clearTimeout(timer);
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});

@@ -18,7 +18,7 @@ export interface WaMessage {
   templateKey: string | null;
   error: string | null;
   createdAt: string | Date;
-  media?: { id: string; kind: string; mimeType: string; filename: string | null; status: string } | null;
+  media?: { id: string; kind: string; mimeType: string; filename: string | null; status: string; attempts: number } | null;
 }
 
 const MEDIA_LABEL: Record<string, string> = { image: "Photo", sticker: "Sticker", video: "Video", audio: "Voice note", voice: "Voice note", document: "Document" };
@@ -35,9 +35,9 @@ function MediaView({ media, caption, canOpen }: { media: NonNullable<WaMessage["
       {label}: {text}
     </div>
   );
-  if (media.status === "pending") return note("Downloading…");
+  // Pending files are retried for ~30 days; after a few failed tries "Downloading…" would mislead.
+  if (media.status === "pending") return note(media.attempts >= 3 ? "Not downloaded yet" : "Downloading…");
   if (media.status === "expired") return note("File not available any more");
-  if (media.status === "failed") return note("File could not be downloaded");
   if (!canOpen) return note("you need WhatsApp access to open it");
   const href = `/api/whatsapp/media/${media.id}`;
   if ((media.kind === "image" || media.kind === "sticker") && isInlineImage(media.mimeType))

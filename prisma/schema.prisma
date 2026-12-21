@@ -701,7 +701,7 @@ model WhatsAppMedia {
   filename       String?
   size           Int?
   data           Bytes?
-  status         String   @default("pending") // stored | pending | too_large | expired | failed
+  status         String   @default("pending") // pending | stored | too_large | expired
   attempts       Int      @default(0)
   lastError      String?
   createdAt      DateTime @default(now())

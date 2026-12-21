@@ -102,7 +102,7 @@ _(one entry per feature commit)_
 
 ## W8 wasi-media (2026-12-21)
 - Customers' photos, videos, voice notes, stickers and documents are kept: up to 10 MB in Postgres (`WhatsAppMedia`); bigger files are streamed from Wasi on demand.
-- The webhook tries one quick download. The cron retries failures (up to 10 attempts, 30 days); 410 marks a file as expired.
+- The webhook tries one quick download, within 8 s of the request's arrival. The cron retries failures with backoff (1 min up to 6 h) until the 30 days are up; 410 marks a file as expired. Status writes are compare-and-set.
 - A file's caption is now the message text.
 - New `GET /api/whatsapp/media/[id]`, scoped to the org and the lead. Only JPEG/PNG/WebP are shown inline; everything else downloads with `nosniff` and a sandbox CSP.
 - The thread shows photos inline and other files as download links, with "Downloading…" and "File not available any more" states.

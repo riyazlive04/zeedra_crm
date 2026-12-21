@@ -15,6 +15,7 @@ export const dynamic = "force-dynamic";
 // so a failure answers 500 and Wasi redelivers (1 min … 2 h); duplicates are skipped.
 
 const MAX_BODY = 1_000_000;
+const MEDIA_BUDGET_MS = 8_000; // W8: the file try must end by arrival + 8 s (Wasi waits 10 s)
 const json = (status: number, body: object = {}) => NextResponse.json(body, { status });
 const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -32,6 +33,7 @@ function eventKey(orgId: string, event: string, data: Record<string, unknown>, r
 }
 
 export async function POST(req: Request, { params }: { params: Promise<{ orgId: string }> }) {
+  const arrived = Date.now();
   const { orgId } = await params;
   const raw = await req.text();
   if (raw.length > MAX_BODY) return json(413, { error: "Too large" });
@@ -70,9 +72,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
           return json(400, { error: "Malformed event data" });
         }
         await processWaChange(orgId, value);
-        // W8: one short try for the file (inside Wasi's 10 s); a failure leaves it pending for the cron.
+        // W8: one short try for the file, budgeted from arrival (flows may have used time); otherwise the cron fetches it.
         const m = value.messages?.[0];
-        if (m?.media) await fetchInboundMedia(orgId, m.id);
+        if (m?.media) await fetchInboundMedia(orgId, m.id, arrived + MEDIA_BUDGET_MS);
         break;
       }
       case "account_update": {

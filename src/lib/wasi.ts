@@ -152,7 +152,7 @@ export async function disconnect(orgId: string, userId: string): Promise<{ revok
 export class WasiKeyError extends Error {}
 
 /** Calls Wasi's API with the tenant's key and returns the raw Response (W8: files are not JSON). Throws WasiKeyError for a missing or unreadable key; network errors and timeouts throw as-is. */
-export async function wasiFetch(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, opts: { body?: unknown; timeoutMs?: number } = {}) {
+export async function wasiFetch(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, opts: { body?: unknown; timeoutMs?: number; signal?: AbortSignal } = {}) {
   const org = await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { wasiApiKeyEnc: true } });
   if (!org.wasiApiKeyEnc) throw new WasiKeyError("WhatsApp is not connected");
   let apiKey: string;
@@ -166,7 +166,7 @@ export async function wasiFetch(orgId: string, method: "GET" | "POST" | "PUT" | 
     headers: { authorization: `Bearer ${apiKey}`, ...(opts.body === undefined ? {} : { "content-type": "application/json" }) },
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     redirect: "error",
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    signal: opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? 15_000),
   });
 }
 

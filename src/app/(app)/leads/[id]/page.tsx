@@ -37,7 +37,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
       where: { leadId: id },
       orderBy: { createdAt: "asc" },
       take: 300,
-      include: { media: { select: { id: true, kind: true, mimeType: true, filename: true, status: true } } }, // W8: never the bytes
+      include: { media: { select: { id: true, kind: true, mimeType: true, filename: true, status: true, attempts: true } } }, // W8: never the bytes
     }),
   ]);
   if (!lead) notFound();
