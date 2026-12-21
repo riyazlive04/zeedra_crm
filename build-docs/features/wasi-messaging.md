@@ -13,6 +13,10 @@ Connected tenants send and receive real WhatsApp messages, and everything that a
   - **Responses:** 200 `{providerId}`. Meta errors return 422 `{error, code}` with Meta's code. Not reaching Meta returns 502 `UPSTREAM`; that key is then final, because Meta may have sent the message.
   - **Token loss:** on Meta error 190 the connection becomes `TOKEN_INVALID` and `connection.updated` is emitted.
   - **Test number:** `npm run connect:test` (`lib/connections.ts` `connectTestNumber`) checks with Meta that the number belongs to the WABA, stores the token encrypted, and emits `connection.created` or `connection.updated`. Development and App Review only.
+- **As built (CRM side, 2026-12-21):**
+  - `sendWhatsApp` builds one payload. WASI organisations go through `sendViaWasi` (Idempotency-Key = CRM message id); legacy ones go through `sendViaGraph`, which adds `messaging_product`. WASI's validator is strict and adds that field itself.
+  - WASI's validator lives in `services/wasi/src/lib/send-schema.ts`, and the CRM's `tests/wasi-send.test.ts` runs every CRM payload shape through it as a contract test.
+  - Meta error 131047 gets the same explanation on both paths.
 - **CRM `src/lib/whatsapp.ts`:** keep building the payload in one place and swap only the transport:
   - `WASI` → `wasiFetch`
   - `LEGACY` → the existing Graph call

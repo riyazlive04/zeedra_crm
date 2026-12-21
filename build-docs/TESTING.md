@@ -71,3 +71,9 @@
 - `tests/wasi-connection.test.ts` 13: signature (fresh, wrong secret, ±6 min, secret unset, route 401), id/header mismatch 400, connection.created/updated/removed, event replay ignored, unknown org ignored, malformed payload 400 and not recorded; inbound through the real pipeline (lead created, reused, wamid stored once); receipts never downgrade and never touch another org's message; settings form refused (409) for a WASI org.
 - First run: 1 failure. A malformed connection payload made the route throw (ZodError) instead of answering. Fixed in the route (`safeParse` → 400 with details); the test's expected status changed from 500 to 400, and what it checks stayed the same.
 - Regression: full CRM suite 173/173 (160 existing). `tsc` clean.
+
+### CRM F4 send through WASI (2026-12-21)
+- `tests/wasi-send.test.ts` 9: signed POST with Idempotency-Key = message id; text, template (ordered parameters) and interactive payloads; **contract test**: CRM payloads pass WASI's real `sendSchema`; 131047 explanation; WASI 409 gives FAILED plus a wa.me link; WASI unreachable or not configured gives FAILED; regression: legacy Graph path (with `messaging_product`) and SIMULATED unchanged.
+- First run: 1 failure, caused by the test. Its stub returned the same message id for 3 sends, which the unique `providerId` rejected. Meta never reuses ids, so the stub now returns a unique id per call; the code was unchanged.
+- Regression: CRM 182/182; WASI 57/57 after moving the validator into `send-schema.ts`; both `tsc` clean; CRM `next build` passes. The first build printed "Compiled with warnings" once, and a second build did not reproduce it.
+- **Live check on Meta's test number not done yet.** It needs the Meta app's test token and IDs, and a public HTTPS URL for replies.

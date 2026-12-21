@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import { sendSchema as schema, type SendBody } from "@/lib/send-schema";
 import { Prisma } from "@/generated/prisma";
 import { db } from "@/lib/db";
 import { authenticateClient } from "@/lib/client-auth";
@@ -10,22 +10,6 @@ import { log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
-const json = z.record(z.unknown());
-const TYPES = ["text", "template", "interactive"] as const;
-/** Same shapes as Meta's /messages body; Meta does the detailed validation of templates and interactive messages. */
-const schema = z
-  .object({
-    to: z.string().regex(/^\d{8,15}$/, "to must be the recipient's number in international format, digits only"),
-    type: z.enum(TYPES),
-    text: z.object({ body: z.string().trim().min(1).max(4096), preview_url: z.boolean().optional() }).strict().optional(),
-    template: z
-      .object({ name: z.string().min(1).max(512), language: z.object({ code: z.string().min(2).max(15) }), components: z.array(json).max(10).optional() })
-      .strict()
-      .optional(),
-    interactive: json.optional(),
-  })
-  .strict()
-  .refine((p) => TYPES.every((t) => (t === p.type) === (p[t] !== undefined)), { message: "Include exactly the object that matches type" });
 
 const reply = (body: unknown, status: number) => NextResponse.json(body, { status });
 
@@ -41,7 +25,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ externalOrgId:
   const idemKey = req.headers.get("idempotency-key")?.trim() ?? "";
   if (!idemKey || idemKey.length > 100) return reply({ error: "Idempotency-Key header required (max 100 chars)" }, 400);
 
-  let parsed: z.infer<typeof schema>;
+  let parsed: SendBody;
   try {
     const r = schema.safeParse(JSON.parse(raw));
     if (!r.success) return reply({ error: r.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") }, 400);

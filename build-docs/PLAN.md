@@ -1,6 +1,6 @@
 # PLAN: WASI, WhatsApp Tech Provider service
 
-Status: **approved** (2026-12-21). F1 done.
+Status: **approved** (2026-12-21). F1 done. Send path done (F4, plus F3 without Connect/Disconnect); live test-number check pending.
 
 ## Goal and scope
 **WASI** is a separate service that connects the CRM to Meta as a **WhatsApp Tech Provider**. Each CRM tenant clicks *Connect WhatsApp*, completes Meta's Embedded Signup with their own Facebook/WhatsApp Business account, and the connection appears in the CRM automatically. After that, all of the tenant's WhatsApp traffic goes through WASI: sending, receiving, delivery receipts, templates and media.

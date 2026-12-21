@@ -51,3 +51,7 @@ _(one entry per feature commit)_
 - Inbound handling moved to `src/lib/whatsapp-inbound.ts` (`processWaChange`) and shared with the legacy webhook; receipts are now scoped to the receiving organisation.
 - `isWhatsAppConnected` / `whatsappView` replace 4 copies of the check; Settings shows the WASI connection card; manual credentials refused while on WASI.
 - Organization fields + `ProcessedWasiEvent` with a Postgres migration; CRM tests get a throwaway SQLite database.
+
+## CRM F4 wasi-messaging, CRM side (2026-12-21)
+- `sendWhatsApp` sends through WASI for WASI organisations (signed, idempotent); legacy direct and simulated modes unchanged.
+- WASI's send validator moved to `services/wasi/src/lib/send-schema.ts`, with a cross-app contract test.

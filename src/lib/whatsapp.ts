@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { db } from "./db";
 import { renderTemplate, templateVariables } from "./text";
 import { logActivity } from "./activity";
+import { wasiPost } from "./wasi";
 
 const GRAPH = `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || "v23.0"}`;
 
@@ -18,8 +19,42 @@ export function waLink(phone: string, body: string) {
   return `https://wa.me/${phone}?text=${encodeURIComponent(body)}`;
 }
 
+interface SendOutcome {
+  providerId?: string;
+  error?: string;
+  code?: number | string;
+}
+
+/** Legacy direct mode: the organisation's own token, straight to Meta. */
+async function sendViaGraph(phoneNumberId: string, token: string, payload: object): Promise<SendOutcome> {
+  try {
+    const res = await fetch(`${GRAPH}/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ messaging_product: "whatsapp", ...payload }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    const json = (await res.json().catch(() => ({}))) as { messages?: { id: string }[]; error?: { message?: string; code?: number } };
+    if (res.ok && json.messages?.[0]?.id) return { providerId: json.messages[0].id };
+    return { error: json.error?.message ?? `HTTP ${res.status}`, code: json.error?.code };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : "Network error" };
+  }
+}
+
+/** Through WASI, which holds the tenant's token. */
+async function sendViaWasi(orgId: string, messageId: string, payload: object): Promise<SendOutcome> {
+  try {
+    const r = await wasiPost<{ providerId?: string }>(`/v1/tenants/${encodeURIComponent(orgId)}/messages`, payload, { "idempotency-key": messageId });
+    if (r.ok && r.data.providerId) return { providerId: r.data.providerId };
+    return { error: r.data.error ?? `WhatsApp service answered HTTP ${r.status}`, code: r.data.code };
+  } catch (e) {
+    return { error: `WhatsApp service unavailable: ${e instanceof Error ? e.message : "network error"}` };
+  }
+}
+
 /**
- * Sends a WhatsApp message via the Meta Cloud API.
+ * Sends a WhatsApp message via the Meta Cloud API, through WASI or (legacy) the organisation's own token.
  * - If the template has an approved Meta template name, sends a template message (works outside the 24h window).
  * - Otherwise sends a free-form text (valid inside the 24h customer-service window).
  * - If the tenant has not connected WhatsApp, the message is recorded as SIMULATED with a wa.me link.
@@ -42,7 +77,7 @@ export async function sendWhatsApp(opts: {
 }): Promise<SendResult> {
   const org = await db.organization.findUniqueOrThrow({
     where: { id: opts.orgId },
-    select: { waPhoneNumberId: true, waAccessToken: true },
+    select: { waProvider: true, waPhoneNumberId: true, waAccessToken: true },
   });
 
   let body = opts.body ?? "";
@@ -87,10 +122,10 @@ export async function sendWhatsApp(opts: {
   let error: string | undefined;
   let providerId: string | undefined;
 
-  if (org.waPhoneNumberId && org.waAccessToken) {
+  const usesWasi = org.waProvider === "WASI";
+  if (usesWasi || (org.waPhoneNumberId && org.waAccessToken)) {
     const payload = metaTemplate
       ? {
-          messaging_product: "whatsapp",
           to: opts.phone,
           type: "template",
           template: {
@@ -103,7 +138,6 @@ export async function sendWhatsApp(opts: {
         }
       : buttons.length
         ? {
-            messaging_product: "whatsapp",
             to: opts.phone,
             type: "interactive",
             interactive: {
@@ -112,30 +146,12 @@ export async function sendWhatsApp(opts: {
               action: { buttons: buttons.map((title, i) => ({ type: "reply", reply: { id: `b${i}`, title: title.slice(0, 20) } })) },
             },
           }
-        : { messaging_product: "whatsapp", to: opts.phone, type: "text", text: { preview_url: true, body } };
-    try {
-      const res = await fetch(`${GRAPH}/${org.waPhoneNumberId}/messages`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${org.waAccessToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(15_000),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        messages?: { id: string }[];
-        error?: { message?: string; code?: number };
-      };
-      if (res.ok && json.messages?.[0]?.id) {
-        status = "SENT";
-        providerId = json.messages[0].id;
-      } else {
-        status = "FAILED";
-        error = json.error?.message ?? `HTTP ${res.status}`;
-        if (json.error?.code === 131047) error = "Outside the 24-hour window. Please use an approved Meta template for this message.";
-      }
-    } catch (e) {
-      status = "FAILED";
-      error = e instanceof Error ? e.message : "Network error";
-    }
+        : { to: opts.phone, type: "text", text: { preview_url: true, body } };
+    // The CRM message id is WASI's Idempotency-Key, so a retried request can never send twice.
+    const r = usesWasi ? await sendViaWasi(opts.orgId, msg.id, payload) : await sendViaGraph(org.waPhoneNumberId!, org.waAccessToken!, payload);
+    status = r.providerId ? "SENT" : "FAILED";
+    providerId = r.providerId;
+    error = r.code === 131047 ? "Outside the 24-hour window. Please use an approved Meta template for this message." : r.error;
   }
 
   await db.whatsAppMessage.update({ where: { id: msg.id }, data: { status, providerId, error } });

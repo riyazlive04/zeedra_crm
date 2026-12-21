@@ -67,3 +67,4 @@ SQLite is for local development only. It does not work on Vercel.
 5. Call `/api/cron/dispatch` every minute with `Authorization: Bearer $CRON_SECRET` (cron-job.org, a GitHub Action or crontab). It retries deliveries to the CRM that failed.
 6. Check: `GET /api/health` returns `{"ok":true}`.
 7. Testing with Meta's free test number before Embedded Signup exists: `META_TEST_TOKEN=<token> npm run connect:test -- <clientAppId> <crmOrganizationId> <phoneNumberId> <wabaId>`. Get the IDs and token from App Dashboard → WhatsApp → API Setup. The token expires after 24 h; run the command again with a new one.
+8. In the CRM's environment set `WASI_URL` (https://<wasi-domain>), `WASI_API_KEY` and `WASI_SIGNING_SECRET` from step 3. The client app's events URL is `https://<crm-domain>/api/webhooks/wasi`.
