@@ -21,3 +21,14 @@ Customers send EB bills, roof photos and voice notes. Today Zeedra stores "[imag
 - AC1: A photo message stores the file and shows it in the thread; the caption is the text.
 - AC2: A download failure keeps the message and is retried later; an expired file is marked, and the retries stop.
 - AC3: A user of another org gets 404 for the file.
+
+## As built (2026-12-21)
+- Storage: option (a), the user's choice: Postgres `Bytes`, 10 MB cap. Separate model `WhatsAppMedia` (1:1 with `WhatsAppMessage`, cascade), so message lists stay light. Status: `pending | stored | too_large | expired | failed`. Migration `20261221070000_wasi_media`.
+- Inbound: `fromWasi` parses `message.media` on its own; a malformed one keeps the message with its placeholder and no file. Text = body, else the tapped button, else the caption, else `[<type> message]`. The media row is created in the same nested write as the message, so a redelivery can't leave a message without it.
+- Webhook: after `processWaChange`, one download try with a 5 s timeout (Wasi waits 10 s). It never fails the webhook; whatever goes wrong leaves the row `pending`.
+- Download (`lib/wasi-media.ts`): Content-Length over 10 MB → `too_large` without reading; no Content-Length → the stream is read with a 10 MB cap and cut off past it. 410 → `expired`. 404 / 502 / 429 / 5xx / network / timeout → `pending`, `attempts + 1`; at 10 attempts → `failed`. 401/402 → the org's `wasiStatus` flips; the row stays pending without spending an attempt.
+- `wasiRequest` now wraps a new `wasiFetch` (raw Response, configurable timeout), which the file download uses.
+- Cron: `retryPendingMedia` runs after the lead import with the same 200 s deadline. Only orgs whose status is `connected`; the oldest 200 rows; up to 30 s per file. An org that answers 401/402 is skipped for the rest of the run. Rows still pending after 30 days → `expired`.
+- `GET /api/whatsapp/media/[id]`: `whatsapp:send`, the session's org and `leadScope`, else 404. `stored` → bytes; `too_large` → streamed from Wasi with the tenant key (never copied); `expired` → 410; `pending`/`failed` → 404. Only JPEG/PNG/WebP are served inline with their own type; everything else is `application/octet-stream` + `attachment; filename*=UTF-8''…` (sanitised name, else `whatsapp-<kind>`). Always `nosniff`, `private, max-age=3600`, `default-src 'none'; sandbox`.
+- Thread: messages carry `media {id, kind, mimeType, filename, status}` (never the bytes), from both the messages API and the lead page. Images: lazy `<img>` in a focusable link, alt = caption or "Photo from customer". Other files: a "Download <kind>: <name>" link with an icon. Pending → "Downloading…", expired → "File not available any more", failed → "File could not be downloaded". A user without `whatsapp:send` (lead page) sees a label with no link.
+- Not unit-tested: the thread rendering (no DOM test setup).

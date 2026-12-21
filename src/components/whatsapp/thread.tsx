@@ -2,11 +2,12 @@
 
 import { useEffect, useRef, useState } from "react";
 import { format, isSameDay } from "date-fns";
-import { Send, Sparkles, Check, CheckCheck, AlertCircle, Bot, FileText, ExternalLink } from "lucide-react";
+import { Send, Sparkles, Check, CheckCheck, AlertCircle, Bot, FileText, ExternalLink, Download, Film, Mic, Image as ImageIcon } from "lucide-react";
 import clsx from "clsx";
 import { Button } from "../ui";
 import { api } from "@/lib/client";
 import { useToast } from "../toast";
+import { isInlineImage } from "@/lib/media-inline";
 
 export interface WaMessage {
   id: string;
@@ -17,6 +18,42 @@ export interface WaMessage {
   templateKey: string | null;
   error: string | null;
   createdAt: string | Date;
+  media?: { id: string; kind: string; mimeType: string; filename: string | null; status: string } | null;
+}
+
+const MEDIA_LABEL: Record<string, string> = { image: "Photo", sticker: "Sticker", video: "Video", audio: "Voice note", voice: "Voice note", document: "Document" };
+/** True when the body is the "[image message]" stand-in rather than a caption. */
+const isPlaceholder = (body: string) => /^\[[\w-]+ message\]$/.test(body);
+
+/** W8: a customer's file. Images (JPEG/PNG/WebP only) inline; anything else a download link. */
+function MediaView({ media, caption, canOpen }: { media: NonNullable<WaMessage["media"]>; caption: string | null; canOpen: boolean }) {
+  const label = MEDIA_LABEL[media.kind] ?? "File";
+  const Icon = media.kind === "video" ? Film : media.kind === "audio" || media.kind === "voice" ? Mic : media.kind === "image" || media.kind === "sticker" ? ImageIcon : FileText;
+  const note = (text: string) => (
+    <div className="mb-1 flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1.5 text-xs text-slate-600">
+      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {label}: {text}
+    </div>
+  );
+  if (media.status === "pending") return note("Downloading…");
+  if (media.status === "expired") return note("File not available any more");
+  if (media.status === "failed") return note("File could not be downloaded");
+  if (!canOpen) return note("you need WhatsApp access to open it");
+  const href = `/api/whatsapp/media/${media.id}`;
+  if ((media.kind === "image" || media.kind === "sticker") && isInlineImage(media.mimeType))
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer" className="mb-1 block rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+        {/* eslint-disable-next-line @next/next/no-img-element -- private, authenticated file */}
+        <img src={href} alt={caption || `${label} from customer`} loading="lazy" className="max-h-64 max-w-full rounded-md object-contain" />
+      </a>
+    );
+  return (
+    <a href={href} download className="mb-1 flex items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1.5 text-xs font-medium text-emerald-700 hover:bg-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">
+      <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="break-all">Download {label.toLowerCase()}{media.filename ? `: ${media.filename}` : ""}</span>
+      <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+    </a>
+  );
 }
 
 function StatusIcon({ s }: { s: string }) {
@@ -117,7 +154,8 @@ export function WhatsAppThread({
                       {m.templateKey && ` · ${m.templateKey}`}
                     </div>
                   )}
-                  <div className="whitespace-pre-wrap break-words text-slate-800">{m.body}</div>
+                  {m.media && <MediaView media={m.media} caption={isPlaceholder(m.body) ? null : m.body} canOpen={canSend} />}
+                  {!(m.media && isPlaceholder(m.body)) && <div className="whitespace-pre-wrap break-words text-slate-800">{m.body}</div>}
                   {m.error && <div className="mt-1 text-[11px] text-rose-600">{m.error}</div>}
                   <div className="mt-0.5 flex items-center justify-end gap-1 text-[10px] text-slate-500">
                     {format(d, "h:mm a")}

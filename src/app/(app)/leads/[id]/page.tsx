@@ -33,7 +33,12 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     db.user.findMany({ where: { organizationId: session.orgId, active: true }, select: { id: true, name: true, role: true }, orderBy: { name: "asc" } }),
     db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true }, orderBy: { name: "asc" } }),
     db.activity.findMany({ where: { leadId: id }, orderBy: { createdAt: "desc" }, take: 100, include: { user: { select: { name: true } } } }),
-    db.whatsAppMessage.findMany({ where: { leadId: id }, orderBy: { createdAt: "asc" }, take: 300 }),
+    db.whatsAppMessage.findMany({
+      where: { leadId: id },
+      orderBy: { createdAt: "asc" },
+      take: 300,
+      include: { media: { select: { id: true, kind: true, mimeType: true, filename: true, status: true } } }, // W8: never the bytes
+    }),
   ]);
   if (!lead) notFound();
 

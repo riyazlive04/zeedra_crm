@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import { runScheduledAutomations } from "@/lib/automation/engine";
 import { runNurture } from "@/lib/nurture/engine";
 import { importAllWasiLeads } from "@/lib/services/wasi-leads";
+import { retryPendingMedia } from "@/lib/wasi-media";
 import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,9 @@ async function handler(req: NextRequest) {
   await db.processedWasiEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 24 * 3600_000) } } });
   // Last, with a deadline inside maxDuration: an unfinished catch-up resumes from the stored cursor next run.
   const leads = await importAllWasiLeads(started + LEAD_IMPORT_BUDGET_MS);
-  return NextResponse.json({ ok: true, ...summary, ...leads, ...nurture, ms: Date.now() - started });
+  // W8: files whose download failed, within the same deadline; the rest wait for the next run.
+  const media = await retryPendingMedia(started + LEAD_IMPORT_BUDGET_MS);
+  return NextResponse.json({ ok: true, ...summary, ...leads, ...media, ...nurture, ms: Date.now() - started });
 }
 
 export { handler as GET, handler as POST };

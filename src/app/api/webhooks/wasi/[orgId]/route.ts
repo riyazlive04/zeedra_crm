@@ -6,6 +6,7 @@ import { open } from "@/lib/secret-box";
 import { fromWasi, processWaChange } from "@/lib/whatsapp-inbound";
 import { applyTemplateStatus } from "@/lib/wasi-templates";
 import { ingestWasiLead, parseWasiLead } from "@/lib/services/wasi-leads";
+import { fetchInboundMedia } from "@/lib/wasi-media";
 
 export const dynamic = "force-dynamic";
 
@@ -69,6 +70,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
           return json(400, { error: "Malformed event data" });
         }
         await processWaChange(orgId, value);
+        // W8: one short try for the file (inside Wasi's 10 s); a failure leaves it pending for the cron.
+        const m = value.messages?.[0];
+        if (m?.media) await fetchInboundMedia(orgId, m.id);
         break;
       }
       case "account_update": {

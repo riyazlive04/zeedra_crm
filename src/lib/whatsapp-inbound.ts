@@ -6,11 +6,18 @@ import { fireTrigger } from "./automation/engine";
 import { handleInboundForFlows } from "./nurture/engine";
 import { logActivity, notify } from "./activity";
 
+/** W8: a file attached to an inbound message; downloaded later by lib/wasi-media. */
+export interface InboundMedia {
+  kind: string;
+  mimeType: string;
+  filename: string | null;
+}
+
 /** The `value` of a Meta WhatsApp `messages` webhook change. Wasi events are mapped to it by `fromWasi`. */
 export interface WaValue {
   metadata?: { phone_number_id?: string };
   contacts?: { profile?: { name?: string }; wa_id?: string }[];
-  messages?: { id: string; from: string; type: string; text?: { body?: string }; button?: { text?: string }; interactive?: { button_reply?: { title?: string } } }[];
+  messages?: { id: string; from: string; type: string; text?: { body?: string }; button?: { text?: string }; interactive?: { button_reply?: { title?: string } }; media?: InboundMedia }[];
   /** `id` = WhatsApp's wamid; `wasiId` = Wasi's message id (also known for sends Wasi queued, before any wamid). */
   statuses?: { id?: string; wasiId?: string; status: string; errors?: { title?: string }[] }[];
 }
@@ -46,7 +53,11 @@ export async function processWaChange(orgId: string, v: WaValue) {
       lead = r.lead;
     }
     await db.whatsAppMessage.create({
-      data: { organizationId: orgId, leadId: lead.id, phone: m.from, direction: "IN", body: text, status: "RECEIVED", providerId: m.id },
+      data: {
+        organizationId: orgId, leadId: lead.id, phone: m.from, direction: "IN", body: text, status: "RECEIVED", providerId: m.id,
+        // Created with the message, so a redelivery can never leave a message without its file record.
+        ...(m.media ? { media: { create: { organizationId: orgId, ...m.media } } } : {}),
+      },
     });
     await db.lead.update({ where: { id: lead.id }, data: { lastContactAt: new Date() } });
     await logActivity({ orgId, leadId: lead.id, type: "WHATSAPP", title: "WhatsApp received", body: text });
@@ -64,7 +75,14 @@ const wasiReceived = z.object({
   message_id: z.string().min(1).max(200),
   message_type: z.string().max(40).nullish(),
   contact: z.object({ wa_id: z.string().regex(/^\d{6,20}$/), name: z.string().max(200).nullish() }),
-  message: z.object({ body: z.string().max(10_000).nullish(), interactive: z.unknown().optional() }).passthrough().nullish(),
+  message: z.object({ body: z.string().max(10_000).nullish(), interactive: z.unknown().optional(), media: z.unknown().optional() }).passthrough().nullish(),
+});
+// Parsed apart: a malformed `media` keeps the message (with its placeholder text) instead of refusing the event.
+const wasiMedia = z.object({
+  kind: z.string().trim().toLowerCase().min(1).max(40),
+  mime_type: z.string().trim().toLowerCase().max(200).nullish(),
+  filename: z.string().max(500).nullish(),
+  caption: z.string().max(10_000).nullish(),
 });
 const wasiStatus = z.object({
   message_id: z.string().min(1).max(200).nullish(),
@@ -91,10 +109,19 @@ export function fromWasi(event: "message.received" | "message.status", data: unk
   }
   const d = wasiReceived.safeParse(data);
   if (!d.success) return null;
-  // The tapped button's title is the reply text, so nurture keywords and reply branches keep working.
-  const text = d.data.message?.body || tapped(d.data.message?.interactive);
+  const media = wasiMedia.safeParse(d.data.message?.media);
+  // The tapped button's title is the reply text, so nurture keywords and reply branches keep working. A file's caption is its text.
+  const text = d.data.message?.body || tapped(d.data.message?.interactive) || (media.success ? media.data.caption : null);
   return {
     contacts: [{ wa_id: d.data.contact.wa_id, profile: d.data.contact.name ? { name: d.data.contact.name } : undefined }],
-    messages: [{ id: d.data.message_id, from: d.data.contact.wa_id, type: d.data.message_type || "text", text: text ? { body: text } : undefined }],
+    messages: [
+      {
+        id: d.data.message_id,
+        from: d.data.contact.wa_id,
+        type: d.data.message_type || (media.success ? media.data.kind : "text"),
+        text: text ? { body: text } : undefined,
+        media: media.success ? { kind: media.data.kind, mimeType: media.data.mime_type || "application/octet-stream", filename: media.data.filename || null } : undefined,
+      },
+    ],
   };
 }

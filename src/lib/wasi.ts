@@ -151,8 +151,8 @@ export async function disconnect(orgId: string, userId: string): Promise<{ revok
 /** The tenant has no stored key, or it can't be decrypted (DATA_ENCRYPTION_KEY changed): only reconnecting fixes it. */
 export class WasiKeyError extends Error {}
 
-/** Calls Wasi's API with the tenant's key. Throws WasiKeyError for a missing or unreadable key; network errors throw as-is. */
-export async function wasiRequest(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) {
+/** Calls Wasi's API with the tenant's key and returns the raw Response (W8: files are not JSON). Throws WasiKeyError for a missing or unreadable key; network errors and timeouts throw as-is. */
+export async function wasiFetch(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, opts: { body?: unknown; timeoutMs?: number } = {}) {
   const org = await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { wasiApiKeyEnc: true } });
   if (!org.wasiApiKeyEnc) throw new WasiKeyError("WhatsApp is not connected");
   let apiKey: string;
@@ -161,13 +161,18 @@ export async function wasiRequest(orgId: string, method: "GET" | "POST" | "PUT" 
   } catch {
     throw new WasiKeyError("The stored WhatsApp key can't be read. Reconnect WhatsApp.");
   }
-  const res = await fetch(`${base()}${path}`, {
+  return fetch(`${base()}${path}`, {
     method,
-    headers: { authorization: `Bearer ${apiKey}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    headers: { authorization: `Bearer ${apiKey}`, ...(opts.body === undefined ? {} : { "content-type": "application/json" }) },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
   });
+}
+
+/** Calls Wasi's JSON API with the tenant's key. Throws like wasiFetch. */
+export async function wasiRequest(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) {
+  const res = await wasiFetch(orgId, method, path, { body });
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);
   return { status: res.status, ok: res.ok, data, headers: res.headers };
 }

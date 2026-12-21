@@ -54,6 +54,7 @@ model Organization {
   quotations    Quotation[]
   templates     MessageTemplate[]
   messages      WhatsAppMessage[]
+  whatsAppMedia WhatsAppMedia[]
   rules         AutomationRule[]
   activities    Activity[]
   tasks         Task[]
@@ -679,12 +680,38 @@ model WhatsAppMessage {
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   lead         Lead?        @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  media        WhatsAppMedia?
 
   @@index([organizationId, leadId, createdAt])
   @@index([organizationId, phone])
   @@index([flowId, flowNodeId])
   @@index([broadcastId])
   @@index([organizationId, wasiMessageId])
+}
+
+/// W8: a customer's photo, video, voice note, sticker or document (Wasi `data.message.media`). Kept apart so
+/// message lists stay light. Files up to 10 MB are copied here (WhatsApp keeps them ~30 days); bigger ones are
+/// streamed from Wasi on demand.
+model WhatsAppMedia {
+  id             String   @id @default(cuid())
+  organizationId String
+  messageId      String   @unique
+  kind           String // image | video | audio | voice | sticker | document …
+  mimeType       String // as Wasi reports it; never trusted for rendering
+  filename       String?
+  size           Int?
+  data           Bytes?
+  status         String   @default("pending") // stored | pending | too_large | expired | failed
+  attempts       Int      @default(0)
+  lastError      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  message      WhatsAppMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([organizationId])
 }
 
 // ─── Automations ─────────────────────────────────────────────────────────

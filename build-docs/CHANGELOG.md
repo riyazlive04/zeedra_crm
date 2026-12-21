@@ -99,3 +99,10 @@ _(one entry per feature commit)_
 - The connect popup works although Wasi cuts `window.opener`: the Settings tab polls and the popup closes itself.
 - Leads catch-up recovers from a rejected cursor.
 - Handover replaced by Wasi's updated version; Wasi's answers are added to build-docs.
+
+## W8 wasi-media (2026-12-21)
+- Customers' photos, videos, voice notes, stickers and documents are kept: up to 10 MB in Postgres (`WhatsAppMedia`); bigger files are streamed from Wasi on demand.
+- The webhook tries one quick download. The cron retries failures (up to 10 attempts, 30 days); 410 marks a file as expired.
+- A file's caption is now the message text.
+- New `GET /api/whatsapp/media/[id]`, scoped to the org and the lead. Only JPEG/PNG/WebP are shown inline; everything else downloads with `nosniff` and a sandbox CSP.
+- The thread shows photos inline and other files as download links, with "Downloading…" and "File not available any more" states.
