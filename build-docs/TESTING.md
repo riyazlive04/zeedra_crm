@@ -59,3 +59,9 @@
 - AC1 queues 3 events (2 messages, 1 status); Meta retries add nothing. AC2: unsigned, wrongly signed and secret-unset requests get 401; bad JSON 400. AC3 handshake. AC4 encryption round-trip, tamper, truncated tag, wrong key. AC5 key, signature, ±5 min skew. AC6 signed delivery, 500 and network-error retry, backoff, 2 parallel runs give 5 sends for 5 events, dead after 72 h, purge after 7 days.
 - Manual `next start` check: without `WASI_ENC_KEY` the server first stayed up answering 500. Fixed to exit with code 1 and a clear message (`lib/startup.ts`). With the key, `/api/health` returns 200 and an unsigned webhook gets 401.
 - Regression: CRM suite 160/160; root `tsc` clean (`services` excluded); WASI `tsc` and `next build` clean.
+
+### WASI F4 send path, WASI side (2026-12-21)
+- 57/57 WASI tests (+24): `messages.test.ts` 18, `connections.test.ts` 6.
+- Covered: text, template and interactive pass-through; idempotent replay, key reused with a different body, two identical requests at once giving one send; network failure is final for its key; tenant isolation across client apps (404); NOT_CONNECTED 409; 7 validation cases; Meta 131047 passed through; 190 sets TOKEN_INVALID and emits an event without the token. Test number: number/WABA check, encrypted token, reconnect updates, refused when Meta rejects the token or another org owns the number.
+- First run: 2 failures, caused by the tests. Their fetch stub handed back one `Response` object for every call, and a body can only be read once. Fixed by creating a fresh response per call; the code under test was unchanged.
+- WASI `tsc` clean.

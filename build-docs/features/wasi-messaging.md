@@ -7,6 +7,12 @@ Connected tenants send and receive real WhatsApp messages, and everything that a
 - **WASI `POST /v1/tenants/{externalOrgId}/messages`:**
   - Accepts `{to, type: text|template|interactive, ...}` (same payload shapes as today's `sendWhatsApp`) with an `Idempotency-Key` (the CRM message id).
   - Calls `POST /{phone_id}/messages` with the tenant's token and returns `{providerId}` or `{error, code}`.
+- **As built (WASI side, 2026-12-21):**
+  - **Validation:** the body is checked with zod, and it must contain exactly the object for its `type`. WASI adds `messaging_product` and `recipient_type`.
+  - **Idempotency:** a repeated request gets the stored answer back from `SendRecord`, keyed by client app + `Idempotency-Key` and kept 24 h. The same key with a different body gets 422; a request still in progress gets 409.
+  - **Responses:** 200 `{providerId}`. Meta errors return 422 `{error, code}` with Meta's code. Not reaching Meta returns 502 `UPSTREAM`; that key is then final, because Meta may have sent the message.
+  - **Token loss:** on Meta error 190 the connection becomes `TOKEN_INVALID` and `connection.updated` is emitted.
+  - **Test number:** `npm run connect:test` (`lib/connections.ts` `connectTestNumber`) checks with Meta that the number belongs to the WABA, stores the token encrypted, and emits `connection.created` or `connection.updated`. Development and App Review only.
 - **CRM `src/lib/whatsapp.ts`:** keep building the payload in one place and swap only the transport:
   - `WASI` → `wasiFetch`
   - `LEGACY` → the existing Graph call

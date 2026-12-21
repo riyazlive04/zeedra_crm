@@ -12,6 +12,7 @@
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate deploy",
     "client:create": "tsx scripts/create-client.ts",
+    "connect:test": "tsx scripts/connect-test-number.ts",
     "vercel-build": "node ../../scripts/set-db-provider.mjs postgresql prisma/schema.prisma && prisma generate && prisma migrate deploy && next build"
   },
   "dependencies": {

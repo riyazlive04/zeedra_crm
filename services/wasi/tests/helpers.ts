@@ -4,6 +4,7 @@ import { encrypt, sha256Hex, signBody } from "@/lib/crypto";
 
 export async function resetDb() {
   await db.outboxEvent.deleteMany();
+  await db.sendRecord.deleteMany();
   await db.connection.deleteMany();
   await db.tenant.deleteMany();
   await db.clientApp.deleteMany();

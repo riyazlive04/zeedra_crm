@@ -9,6 +9,9 @@
 - 2026-12-21: The CRM stays the system of record for messages; WASI stores no message history, only an outbox of undelivered events.
 - 2026-12-21: Plan approved. WASI lives in `services/wasi/` in this repo. It follows the CRM's database pattern (SQLite dev, Postgres prod), so the outbox claims events with a conditional update (lease), not `SKIP LOCKED`.
 
+- 2026-12-21: Send path built before F2 so the full CRM ↔ WhatsApp round trip can be proven on Meta's test number. The test-number connection is registered by a script and is not a tenant feature.
+- 2026-12-21: CRM `Organization.waProvider` is `NONE` | `WASI`. "Legacy" means `NONE` with a saved token, so there are no extra states. Saving the legacy form is refused while the org is on WASI.
+
 ## Constraints and conventions
 - Typed coordinates go through `src/lib/coords.ts` only. Plain numbers need a decimal point (else they're an address, e.g. "12, 45"); letters must be on both values or neither. Swap hints only for plain numbers (letters/links fix the order) and use India's bounding box.
 - TOF reference plane = tilt |latitude|, facing the equator (not a searched optimum); TSRF = TOF × solar access. Shade-free 9–3 is checked on the 12 simulated mid-month days. Horizon profile = worst module per 15° azimuth bin.

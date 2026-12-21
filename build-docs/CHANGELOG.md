@@ -40,3 +40,8 @@ _(one entry per feature commit)_
 - Outbox: signed delivery to the client app (`X-Wasi-Event-Id`, `-Timestamp`, `-Signature`), lease-based claim safe for parallel runs, backoff 1 min → 1 h, dead after 72 h, purge after 7 days; `/api/cron/dispatch`.
 - Client auth (API key + HMAC, ±5 min), `/api/v1/ping`, `/api/health`, `scripts/create-client.ts`; AES-256-GCM token encryption; logger redacts secrets; exits on startup without a valid `WASI_ENC_KEY`.
 - Repo: root tsconfig, `.dockerignore` and `.gitignore` updated; `set-db-provider.mjs` takes a schema path; CI `wasi` job.
+
+## WASI F4 wasi-messaging, WASI side (2026-12-21)
+- `POST /v1/tenants/{externalOrgId}/messages`: authenticated, validated, idempotent send through the tenant's token; Meta errors passed through; token loss sets `TOKEN_INVALID` and sends `connection.updated`.
+- `SendRecord` model + Postgres migration; cron purges keys older than 24 h.
+- `npm run connect:test`: registers Meta's test number for an organisation (development and App Review only).

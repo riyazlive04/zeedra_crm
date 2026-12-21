@@ -60,6 +60,11 @@ CRM ──signed API (send, templates, media)──▶ WASI ──Graph API (ten
   - F4 and F5 together cover both App Review videos: a message sent from the app, and a template created from the app.
   - F0's App Review is submitted after F5.
 - **Then:** F6 → F7 → F8.
+- **Reordered 2026-12-21 (user's choice):** after F1, build the send path first on Meta's test number, before F2.
+  1. **F4 (WASI side):** send endpoint, plus `connect-test-number` script that registers a connection by hand.
+  2. **F3 (CRM side, without Connect/Disconnect buttons):** signed `/api/wasi/events`, the org's connection status, and the shared inbound pipeline.
+  3. **F4 (CRM side):** `sendWhatsApp` sends through WASI.
+  4. **F2**, then F3's Connect/Disconnect UI.
 - **Each feature:** design doc → implement → tests (Graph API and CRM mocked with `fetch` stubs) → regression (`tests/*.test.ts` in both apps) → docs → commit → push.
 
 ## Sources

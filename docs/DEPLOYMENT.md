@@ -66,3 +66,4 @@ SQLite is for local development only. It does not work on Vercel.
 4. In the Meta App Dashboard, set the webhook to `https://<wasi-domain>/api/meta/webhook` with `META_VERIFY_TOKEN`.
 5. Call `/api/cron/dispatch` every minute with `Authorization: Bearer $CRON_SECRET` (cron-job.org, a GitHub Action or crontab). It retries deliveries to the CRM that failed.
 6. Check: `GET /api/health` returns `{"ok":true}`.
+7. Testing with Meta's free test number before Embedded Signup exists: `META_TEST_TOKEN=<token> npm run connect:test -- <clientAppId> <crmOrganizationId> <phoneNumberId> <wabaId>`. Get the IDs and token from App Dashboard → WhatsApp → API Setup. The token expires after 24 h; run the command again with a new one.

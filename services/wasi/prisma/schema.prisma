@@ -60,6 +60,21 @@ model Connection {
   @@index([wabaId])
 }
 
+/// One send request per Idempotency-Key, kept 24 h: a repeated request replays the stored answer instead of sending twice.
+model SendRecord {
+  id          String   @id @default(cuid())
+  clientAppId String
+  idemKey     String
+  bodyHash    String // same key with a different body is refused
+  status      String   @default("PENDING") // PENDING | DONE
+  httpStatus  Int?
+  response    Json?
+  createdAt   DateTime @default(now())
+
+  @@unique([clientAppId, idemKey])
+  @@index([createdAt])
+}
+
 /// Events waiting to be delivered to a client app. Id is deterministic where possible so Meta retries don't duplicate.
 model OutboxEvent {
   id            String    @id
