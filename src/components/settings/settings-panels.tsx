@@ -1062,6 +1062,15 @@ function WhatsAppCard({ appUrl, whatsapp, configured, result }: { appUrl: string
                 {connectButton("Reconnect WhatsApp")}
               </div>
             )}
+            {w.notice && (
+              <div className="rounded-lg bg-slate-50 p-3 text-slate-700">
+                Latest notice from WhatsApp about your account: <b>{humanize(w.notice.event)}</b>
+                {w.notice.at && <> (<TimeAgo date={w.notice.at} />)</>}.{" "}
+                <a className="font-medium underline" href={WASI_APP_URL} target="_blank" rel="noopener noreferrer">
+                  See details
+                </a>
+              </div>
+            )}
             {w.status === "payment_needed" && (
               <div className="rounded-lg bg-amber-50 p-3 text-amber-800">
                 Your WhatsApp plan needs payment. Messages will fail until it is paid.{" "}

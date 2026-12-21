@@ -37,3 +37,12 @@ Customer replies, delivery ticks, template decisions and account news reach the 
 - AC3: `message.status` updates by wamid, never downgrades, and never touches another org's message.
 - AC4: A processing failure → 500 and the event is not recorded, so a redelivery is processed.
 - AC5: `account_update` is stored and shown; unknown events → 200.
+
+## As built (2026-12-21)
+- Route `src/app/api/webhooks/wasi/[orgId]/route.ts`: raw body (max 1 MB, else 413) → org lookup (404 if unknown or no stored secret) → constant-time `sha256=` HMAC check (401) → `{event, data}` (400) → de-duplicate → process → record → 200. An unreadable stored secret answers 500 and is logged.
+- De-duplication key: sha256 of `orgId|event|message_id:status`; events without `message_id` use the body hash.
+- `fromWasi(event, data)` in `src/lib/whatsapp-inbound.ts` validates with zod (wa_id digits only) and maps to `processWaChange`'s shape. Reply text: `message.body`, else the tapped title or id (plain string, `{title,id}` or Meta's `button_reply`/`list_reply`); empty media bodies get `[image message]`.
+- `account_update`: `data.event` (e.g. `ACCOUNT_RESTRICTION`) and time stored in `wasiAccountNotice`/`wasiAccountNoticeAt`, shown on the Settings card with a link to Wasi. Cleared on connect and disconnect.
+- Template, lead and unknown events: 200, logged, not recorded (W5 re-reads templates; W6 backfills leads with `GET /api/v1/leads`).
+- **Changed from the design:** the notice is shown in Settings only, not the inbox. Inbox users can't act on it, and failed sends already show per message.
+- **Known limit:** if a later pipeline step (flows, automations) fails after the message is stored, the redelivery skips the stored message, so that step doesn't rerun. Same as the legacy Meta webhook.

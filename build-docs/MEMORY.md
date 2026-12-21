@@ -17,6 +17,7 @@
 
 - 2026-12-21: Zeedra-on-Wasi decisions: remove the gateway (W1); retire the CRM's own Facebook Lead Ads for Wasi's leads (W6); **remove paste-a-token WhatsApp mode now** (W4), since Zeedra holds no Meta tokens; **process Wasi webhooks before answering 200**, so a failure makes Wasi retry; the handover lives at `build-docs/wasi-handover.md`.
 - 2026-12-21: W2: new organisations no longer see the paste-a-token form; it stays visible only for organisations that already saved one, until W4 removes it.
+- 2026-12-21: W3: Wasi account notices (account_update) are shown in Settings only, not the inbox, since inbox users cannot act on them.
 - Open, for the Wasi session: partner account creation; partner billing; Embedded Signup from Zeedra's domain; Facebook Pages in the partner flow; a revoke endpoint; per-key rate limits; Wasi `id` in `message.status`; media download.
 
 ## Constraints and conventions

@@ -1,0 +1,91 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { db } from "@/lib/db";
+import { open } from "@/lib/secret-box";
+import { fromWasi, processWaChange } from "@/lib/whatsapp-inbound";
+
+export const dynamic = "force-dynamic";
+
+// Wasi → Zeedra events for one tenant (build-docs/wasi-handover.md §7). The URL was given to Wasi
+// at connect time; the per-tenant webhook secret proves the sender. Processed before answering 200,
+// so a failure answers 500 and Wasi redelivers (1 min … 2 h); duplicates are skipped.
+
+const MAX_BODY = 1_000_000;
+const json = (status: number, body: object = {}) => NextResponse.json(body, { status });
+const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+
+function validSignature(secret: string, raw: string, header: string | null) {
+  const expected = Buffer.from(`sha256=${crypto.createHmac("sha256", secret).update(raw).digest("hex")}`);
+  const given = Buffer.from(header ?? "");
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+/** Wasi's at-least-once delivery: same event + message (+ status for receipts); otherwise the exact body. */
+function eventKey(orgId: string, event: string, data: Record<string, unknown>, raw: string) {
+  const id = typeof data.message_id === "string" ? `${data.message_id}:${typeof data.status === "string" ? data.status : ""}` : null;
+  return sha256(`${orgId}|${event}|${id ?? sha256(raw)}`);
+}
+
+export async function POST(req: Request, { params }: { params: Promise<{ orgId: string }> }) {
+  const { orgId } = await params;
+  const raw = await req.text();
+  if (raw.length > MAX_BODY) return json(413, { error: "Too large" });
+
+  const org = await db.organization.findUnique({ where: { id: orgId }, select: { wasiWebhookSecretEnc: true } });
+  if (!org?.wasiWebhookSecretEnc) return json(404, { error: "Unknown tenant" });
+  let secret: string;
+  try {
+    secret = open(org.wasiWebhookSecretEnc);
+  } catch {
+    console.error("[wasi] webhook secret can't be decrypted (DATA_ENCRYPTION_KEY changed?)", orgId);
+    return json(500, { error: "Server misconfigured" });
+  }
+  if (!validSignature(secret, raw, req.headers.get("x-wasi-signature-256"))) return json(401, { error: "Bad signature" });
+
+  let body: { event?: unknown; data?: unknown };
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return json(400, { error: "Invalid JSON" });
+  }
+  const event = typeof body?.event === "string" ? body.event : "";
+  const data = body?.data && typeof body.data === "object" ? (body.data as Record<string, unknown>) : null;
+  if (!event || !data) return json(400, { error: "Expected {event, data}" });
+
+  const key = eventKey(orgId, event, data, raw);
+  if (await db.processedWasiEvent.findUnique({ where: { id: key } })) return json(200, { ok: true, duplicate: true });
+
+  try {
+    switch (event) {
+      case "message.received":
+      case "message.status": {
+        const value = fromWasi(event, data);
+        if (!value) {
+          console.error("[wasi] malformed event", event, orgId);
+          return json(400, { error: "Malformed event data" });
+        }
+        await processWaChange(orgId, value);
+        break;
+      }
+      case "account_update": {
+        // Meta's account news (restriction, ban, limit change…): shown in Settings, never acted on.
+        const name = typeof data.event === "string" && data.event ? data.event.slice(0, 100) : "ACCOUNT_UPDATE";
+        await db.organization.update({ where: { id: orgId }, data: { wasiAccountNotice: name, wasiAccountNoticeAt: new Date() } });
+        break;
+      }
+      default:
+        // message_template_status_update (W5), lead.received (W6) and anything new: acknowledged, not recorded.
+        console.info("[wasi] event not handled", event);
+        return json(200, { ok: true, ignored: true });
+    }
+  } catch (e) {
+    console.error("[wasi] event processing failed", event, orgId, e instanceof Error ? e.message : e);
+    return json(500, { error: "Processing failed" });
+  }
+
+  await db.processedWasiEvent.create({ data: { id: key } }).catch((e) => {
+    if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; // a parallel delivery won
+  });
+  return json(200, { ok: true });
+}

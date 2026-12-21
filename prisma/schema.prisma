@@ -44,6 +44,8 @@ model Organization {
   wasiQualityRating    String?
   wasiStatus           String? // connected | reconnect_needed | payment_needed; null = never connected
   wasiConnectedAt      DateTime?
+  wasiAccountNotice    String? // latest account_update event from Meta (shown, never acted on)
+  wasiAccountNoticeAt  DateTime?
   // Meta Lead Ads (Facebook & Instagram): the connected Page and its Page access token
   metaPageId        String? // one Page per org — enforced when connecting
   metaPageName      String?

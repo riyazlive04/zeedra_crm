@@ -1,5 +1,7 @@
 -- AlterTable
-ALTER TABLE "Organization" ADD COLUMN     "wasiApiKeyEnc" TEXT,
+ALTER TABLE "Organization" ADD COLUMN     "wasiAccountNotice" TEXT,
+ADD COLUMN     "wasiAccountNoticeAt" TIMESTAMP(3),
+ADD COLUMN     "wasiApiKeyEnc" TEXT,
 ADD COLUMN     "wasiClientId" TEXT,
 ADD COLUMN     "wasiConnectedAt" TIMESTAMP(3),
 ADD COLUMN     "wasiDisplayName" TEXT,

@@ -66,3 +66,7 @@ _(one entry per feature commit)_
 - Connect WhatsApp from Settings: Wasi page in a popup, server-side code exchange, per-tenant key and webhook secret stored encrypted, status (connected, reconnect needed, payment needed) refreshed from Wasi, Disconnect.
 - New routes: `/api/whatsapp/connect`, `/api/whatsapp/disconnect`, `/api/whatsapp/status`, public `/api/wasi/callback`.
 - Schema: `wasi*` Organization fields replace `waProvider`/`waStatus`/`waDisplayPhone`/`waVerifiedName`/`waQuality`/`waConnectedAt`; new `WasiConnectState`.
+
+## W3 wasi-webhook (2026-12-21)
+- `POST /api/webhooks/wasi/{orgId}`: signed (per-tenant HMAC), de-duplicated, processed before answering 200. Customer messages and delivery ticks go through the shared inbound pipeline.
+- Wasi `account_update` notices are stored (`wasiAccountNotice`, `wasiAccountNoticeAt`) and shown in Settings.

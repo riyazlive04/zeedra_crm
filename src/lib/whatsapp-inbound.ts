@@ -1,11 +1,12 @@
 import "server-only";
+import { z } from "zod";
 import { db } from "./db";
 import { createLead } from "./services/leads";
 import { fireTrigger } from "./automation/engine";
 import { handleInboundForFlows } from "./nurture/engine";
 import { logActivity, notify } from "./activity";
 
-/** The `value` of a Meta WhatsApp `messages` webhook change (arrives directly, or forwarded by WASI). */
+/** The `value` of a Meta WhatsApp `messages` webhook change. Wasi events are mapped to it by `fromWasi`. */
 export interface WaValue {
   metadata?: { phone_number_id?: string };
   contacts?: { profile?: { name?: string }; wa_id?: string }[];
@@ -50,4 +51,42 @@ export async function processWaChange(orgId: string, v: WaValue) {
     });
     await fireTrigger("WHATSAPP_RECEIVED", { orgId, leadId: lead.id, refKey: `wa-in:${m.id}`, flowHandled });
   }
+}
+
+const wasiReceived = z.object({
+  message_id: z.string().min(1).max(200),
+  message_type: z.string().max(40).nullish(),
+  contact: z.object({ wa_id: z.string().regex(/^\d{6,20}$/), name: z.string().max(200).nullish() }),
+  message: z.object({ body: z.string().max(10_000).nullish(), interactive: z.unknown().optional() }).passthrough().nullish(),
+});
+const wasiStatus = z.object({
+  message_id: z.string().min(1).max(200),
+  status: z.string().max(20),
+  error: z.object({ message: z.string().max(1000).nullish() }).passthrough().nullish(),
+});
+
+/** Title (else id) of a tapped button or list row: a plain string, `{title,id}`, or Meta's `{button_reply|list_reply:{…}}`. */
+function tapped(i: unknown): string | undefined {
+  if (typeof i === "string") return i || undefined;
+  if (!i || typeof i !== "object") return undefined;
+  const o = i as Record<string, unknown>;
+  for (const k of ["title", "id"]) if (typeof o[k] === "string" && o[k]) return o[k] as string;
+  return tapped(o.button_reply) ?? tapped(o.list_reply);
+}
+
+/** Maps Wasi's `message.received` / `message.status` data (handover §7) to the pipeline's shape; null when malformed. */
+export function fromWasi(event: "message.received" | "message.status", data: unknown): WaValue | null {
+  if (event === "message.status") {
+    const d = wasiStatus.safeParse(data);
+    if (!d.success) return null;
+    return { statuses: [{ id: d.data.message_id, status: d.data.status, errors: d.data.error?.message ? [{ title: d.data.error.message }] : undefined }] };
+  }
+  const d = wasiReceived.safeParse(data);
+  if (!d.success) return null;
+  // The tapped button's title is the reply text, so nurture keywords and reply branches keep working.
+  const text = d.data.message?.body || tapped(d.data.message?.interactive);
+  return {
+    contacts: [{ wa_id: d.data.contact.wa_id, profile: d.data.contact.name ? { name: d.data.contact.name } : undefined }],
+    messages: [{ id: d.data.message_id, from: d.data.contact.wa_id, type: d.data.message_type || "text", text: text ? { body: text } : undefined }],
+  };
 }

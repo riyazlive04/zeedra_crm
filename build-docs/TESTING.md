@@ -92,3 +92,8 @@
 - `whatsapp-inbound.test.ts` updated to the new fields (`wasiStatus`).
 - All passed on the first run. CRM 198/198 (15 files). `tsc` clean; `next build` passes.
 - Not yet tested against live Wasi: needs `WASI_PARTNER_SECRET` and the registered callback URL.
+
+### W3 wasi-webhook (2026-12-21)
+- New `tests/wasi-webhook.test.ts` (20), named by AC: AC1 create, match, replay, button title, media placeholder, mapper rejects bad data; AC2 missing, wrong, garbage and unprefixed signatures, tampered body, unknown or unconnected org, another tenant's secret, malformed → 400; AC3 delivered → read, late delivered ignored, failed with error, other org untouched, unknown wamid; AC4 failure → 500, not recorded, redelivery stored; AC5 account_update stored and in the view, other events not recorded.
+- One failure, a test bug: AC4 used `vi.spyOn` on a Prisma delegate, which broke the original `create` after the mocked rejection. It now fails `createLead` once through a module mock. The route was not changed.
+- CRM 218/218 (16 files). `tsc` clean. `next build` skipped because the user's `next dev` was running (they share `.next`). The dev server compiled the route and answered 404 for an unknown org.
