@@ -83,6 +83,7 @@ _(one entry per feature commit)_
 - Only approved templates are sent as WhatsApp templates; paused or disabled ones are blocked. Nurture and broadcast warnings use the real status.
 - Wasi errors (validation, unreachable, 401/402) are shown in the editor; the template is kept as not submitted and saving again retries.
 - Migration `20261221040000_wasi_templates` (3 nullable columns on `MessageTemplate`).
+- Fix: templates sync on connect; sync pages through the list and never overwrites drafts or marks templates missing from a partial list; inactive import for unfillable variables; paused/disabled templates refused for broadcasts and manual sends (400) instead of failing per lead; 409 when deleting a submitted template while WhatsApp needs attention; the status webhook ignores unlinked or ambiguous templates.
 
 ## W6 wasi-leads (2026-12-21)
 - Facebook & Instagram lead forms come through Wasi: `lead.received` webhook and `GET /api/v1/leads` catch-up (Settings "Import recent leads" and `/api/cron/run`), de-duplicated per org in `MetaLead`. Cursor in `Organization.wasiLeadsCursor`.

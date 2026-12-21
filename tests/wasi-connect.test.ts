@@ -65,6 +65,7 @@ const startConnect = async () => {
 const callback = (q: Record<string, string>) => callbackRoute(new Request(`https://crm.test/api/wasi/callback?${new URLSearchParams(q)}`));
 const stateOf = (url: string) => new URL(url).searchParams.get("state")!;
 const org = () => db.organization.findUniqueOrThrow({ where: { id: orgId } });
+const tokenCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/partner/token")).length;
 
 describe("AC1: Connect returns the Wasi page; state is stored hashed with a 15-minute expiry", () => {
   it("admin gets the Wasi signup URL with partner, exact redirect_uri and a strong state", async () => {
@@ -106,7 +107,7 @@ describe("AC2: the callback exchanges the code server-side and stores the creden
     const res = await callback({ code: "code-1", state });
     expect(res.status).toBe(200);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tokenCalls()).toBe(1); // then W5's template sync (GET /api/v1/templates)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://wasi.test/api/partner/token");
     expect(init.method).toBe("POST");
@@ -159,7 +160,7 @@ describe("AC3: bad, expired or reused state is rejected without calling Wasi; ac
     const again = await callback({ code: "c2", state });
     expect(again.status).toBe(400);
     expect(await again.text()).toContain("whatsapp=invalid_state");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(tokenCalls()).toBe(1);
   });
 
   it("expired state", async () => {

@@ -4,6 +4,7 @@ import { db } from "../db";
 import { sendWhatsApp } from "../whatsapp";
 import { logActivity, notify } from "../activity";
 import { leadTemplateVars } from "../automation/engine";
+import { templateBlockedReason } from "../wasi-templates";
 import { evaluateConditions } from "../automation/types";
 import {
   DEFAULT_SETTINGS, FLOW_QUIET_MINUTES, isOptIn, isOptOut, matchReply, matchesKeyword, nextNodeId, nextSendTime, triggerNode,
@@ -368,6 +369,17 @@ async function runBroadcasts(now: Date) {
     }
     const batch = queue.slice(0, BROADCAST_BATCH);
     const flow = b.flowId ? await db.flow.findFirst({ where: { id: b.flowId, organizationId: b.organizationId } }) : null;
+    if (!flow && b.templateKey) {
+      // Checked once, not per lead: Meta paused or disabled the template after the broadcast was scheduled.
+      const t = await db.messageTemplate.findUnique({ where: { organizationId_key: { organizationId: b.organizationId, key: b.templateKey } }, select: { key: true, wasiStatus: true } });
+      const blocked = t && templateBlockedReason(t);
+      if (blocked) {
+        // Paused: held and retried on the next run (Meta reinstates or disables it). Disabled: cancelled, creator told.
+        if (t.wasiStatus === "disabled" && (await db.broadcast.updateMany({ where: { id: b.id, status: "SENDING" }, data: { status: "CANCELLED", completedAt: new Date(), queue: [] } })).count && b.createdById)
+          await notify(b.organizationId, b.createdById, `Broadcast "${b.name}" cancelled`, blocked, "/nurture?tab=broadcasts");
+        continue;
+      }
+    }
     let failed = 0;
     for (const leadId of batch) {
       try {

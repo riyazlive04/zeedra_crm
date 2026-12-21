@@ -3,6 +3,8 @@ import { db } from "./db";
 import { renderTemplate, templateVariables } from "./text";
 import { logActivity } from "./activity";
 import { WasiKeyError, statusFromHttp, wasiRequest } from "./wasi";
+import { templateBlockedReason } from "./wasi-templates";
+import { ApiError } from "./errors";
 
 export interface SendResult {
   id: string;
@@ -117,7 +119,8 @@ export async function sendWhatsApp(opts: {
     });
     if (!t || !t.active) throw new Error(`Template "${opts.templateKey}" not found or inactive`);
     body = renderTemplate(t.body, opts.vars ?? {});
-    if (t.wasiStatus === "paused" || t.wasiStatus === "disabled") throw new Error(`Template "${opts.templateKey}" is ${t.wasiStatus} by WhatsApp and can't be sent`);
+    const blocked = templateBlockedReason(t);
+    if (blocked) throw new ApiError(400, blocked);
     if (t.metaTemplateName && t.wasiStatus === "approved") {
       metaTemplate = {
         name: t.metaTemplateName,

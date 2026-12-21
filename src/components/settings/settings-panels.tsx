@@ -1215,6 +1215,7 @@ const WA_STATUS: Record<string, [Tone, string]> = {
   disabled: ["red", "Disabled by WhatsApp"],
   missing: ["slate", "Missing in WhatsApp"],
 };
+const unfillable = (body: string) => templateVariables(body).filter((v) => !Object.hasOwn(TEMPLATE_SAMPLE_VARS, v));
 const statusBadge = (s: string | null) => {
   const [tone, label] = (s && WA_STATUS[s]) || ["slate", "Not submitted"];
   return <Badge tone={tone}>{label}</Badge>;
@@ -1267,6 +1268,7 @@ export function TemplatesPanel({ templates, wasi = null }: { templates: Template
                 {!t.active && <Badge tone="rose">Inactive</Badge>}
               </div>
               {t.wasiStatus === "rejected" && t.rejectionReason && <p className="mt-1 text-xs text-rose-700">Meta&apos;s reason: {humanize(t.rejectionReason)}</p>}
+              {wasi && unfillable(t.body).length > 0 && <p className="mt-1 text-xs text-amber-700">Uses variables Zeedra can&apos;t fill ({unfillable(t.body).map((v) => `{{${v}}}`).join(", ")}). Edit the text before using it.</p>}
               <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-slate-500">{t.body}</p>
             </div>
             <Button size="xs" onClick={() => setEdit(t)}>

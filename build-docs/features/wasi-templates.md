@@ -50,4 +50,12 @@ Templates are created, edited and deleted in Zeedra and submitted to Meta throug
 - Nurture: `flowWarnings` takes `{key, wasiStatus}`, treats only approved as approved, and flags paused or disabled templates. The broadcast picker and flow editor show the real status.
 - UI: status badge (Approved / In review / Rejected + Meta's reason / Paused / Disabled / Missing / Not submitted), "Sync from WhatsApp" (connected orgs only), and an inline error with the editor kept open on a failed submit. The editor locks category, language and WhatsApp name after submitting and warns that editing an approved template sends it back to review.
 - **Changed from the design:** editing an approved template sets it to `pending` (Wasi's reported status), so Zeedra sends it as free text until it's approved again. "The old text keeps sending" is not relied on.
+- Review fixes (2026-12-21):
+  - Connecting runs `syncTemplates` once, after the token exchange. A failure is logged and never fails the connect.
+  - PATCH validates variables only when the text or WhatsApp name changes, or when a submit will happen, so old templates can still be deactivated or renamed.
+  - Sync follows `next_cursor`, `next`, `paging.next` and `paging.cursors.after`, plus `has_more` + `cursor`. It follows same-host `/api/v1/templates` links only, stops on a repeat, and reads at most 20 pages. It marks templates `missing` only when the whole list was read.
+  - Sync links by name only when the text is identical, so a local draft is never overwritten; otherwise Wasi's copy is imported as `<name>_2`. Imports Zeedra can't fill (`{{1}}`, unknown names) arrive inactive, and the list shows why.
+  - Deleting a submitted template while the org needs attention → 409.
+  - The webhook updates linked templates only. With no language and several matches it changes nothing.
+  - Paused/disabled: `templateBlockedReason` → `ApiError(400)` from `sendWhatsApp` (manual send answers 400). Broadcast create refuses it. A running broadcast is held while its template is paused, and cancelled with a notification to its creator when disabled.
 - **Unverified Wasi behaviour:** the list wrapper (a bare array, `{templates}` and `{data}` are all accepted); `details` item shape (strings or `{message}`); no rejection reason on GET (kept from the webhook); POST/PUT response carries `id`/`status`; the webhook's `message_template_language` is `en_US`-style.

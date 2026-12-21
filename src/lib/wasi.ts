@@ -12,6 +12,7 @@ import { audit } from "./activity";
 const STATE_TTL_MS = 15 * 60_000;
 const base = () => (process.env.WASI_URL || "https://wasi.sirahagents.com").replace(/\/+$/, "");
 const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
+export const wasiOrigin = () => new URL(base()).origin;
 
 export const wasiConnectConfigured = () => Boolean(process.env.WASI_PARTNER_SECRET && process.env.WASI_REDIRECT_URI && process.env.APP_URL && secretBoxConfigured());
 
@@ -108,6 +109,14 @@ export async function completeConnect(params: { state: string | null; code: stri
     },
   });
   await audit({ orgId: row.organizationId, userId: row.userId, action: "connect", entity: "whatsapp", meta: { phoneNumber: t.data.phoneNumber ?? null } });
+  // W5: existing templates get their real approval status (and the account's templates come in). Never fails the connect.
+  try {
+    const { syncTemplates } = await import("./wasi-templates"); // lazy: wasi-templates imports this module
+    const s = await syncTemplates(row.organizationId);
+    if ("error" in s) console.error("[wasi] template sync after connect failed", s.status);
+  } catch (e) {
+    console.error("[wasi] template sync after connect failed", e instanceof Error ? e.message : "unknown error");
+  }
   return { ok: true, phoneNumber: t.data.phoneNumber ?? null };
 }
 

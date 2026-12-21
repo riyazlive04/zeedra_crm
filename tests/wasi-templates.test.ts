@@ -29,6 +29,10 @@ import { sendWhatsApp } from "@/lib/whatsapp";
 import { flowWarnings, type FlowGraph } from "@/lib/nurture/types";
 import { templateVariables } from "@/lib/text";
 import { toWasiName } from "@/lib/wasi-templates";
+import { completeConnect, startConnect } from "@/lib/wasi";
+import { POST as broadcastRoute } from "@/app/api/broadcasts/route";
+import { POST as whatsappRoute } from "@/app/api/whatsapp/route";
+import { runNurture } from "@/lib/nurture/engine";
 
 const KEY = "wasi_live_KEY123";
 const SECRET = "whsec_test_0123456789abcdef";
@@ -255,10 +259,8 @@ describe("W5 AC2: a status webhook moves it to approved, or to rejected with the
 
 describe("W5 AC3: only approved templates are sent as templates; nurture warnings use the real status", () => {
   const PHONE = "919811111111";
-  // Sending today goes through the legacy token; W4 moves it to Wasi (the key above). Both send `type` at the top level.
-  const legacy = ("waAccessToken" in Prisma.OrganizationScalarFieldEnum ? { waPhoneNumberId: "555", waAccessToken: "legacy-token" } : {}) as object;
+  // The org is connected with a sealed key, so sends really go to Wasi (POST /api/v1/messages).
   const sendType = async (data: Record<string, unknown>, key = "site_visit") => {
-    await db.organization.update({ where: { id: orgId }, data: legacy });
     await seedTemplate({ key, metaTemplateName: key, wasiTemplateId: `tpl_${key}`, ...data });
     const wamid = `wamid.${key}`;
     stubFetch(200, { messages: [{ id: wamid }], id: wamid, message_id: wamid });
@@ -276,11 +278,16 @@ describe("W5 AC3: only approved templates are sent as templates; nurture warning
     expect(await sendType({ wasiStatus: null, wasiTemplateId: null }, "a_local")).toBe("text");
   });
 
-  it("W5 AC3: a paused or disabled template is blocked before anything is sent", async () => {
-    await seedTemplate({ metaTemplateName: "site_visit", wasiStatus: "paused" });
-    await expect(sendWhatsApp({ orgId, phone: PHONE, templateKey: "site_visit", vars: {} })).rejects.toThrow(/paused/);
+  it("W5 AC3: a paused or disabled template is blocked (400) before anything is sent, on an org that can send", async () => {
+    expect((await org()).wasiStatus).toBe("connected");
+    expect(await sendType({ wasiStatus: "approved" }, "control")).toBe("template"); // the same org does reach Wasi
+    stubFetch(201, { id: "m1" });
+    for (const wasiStatus of ["paused", "disabled"]) {
+      await seedTemplate({ key: `t_${wasiStatus}`, metaTemplateName: `t_${wasiStatus}`, wasiTemplateId: `tpl_${wasiStatus}`, wasiStatus });
+      await expect(sendWhatsApp({ orgId, phone: PHONE, templateKey: `t_${wasiStatus}`, vars: {} })).rejects.toMatchObject({ status: 400, message: expect.stringContaining(wasiStatus) });
+    }
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(await db.whatsAppMessage.count()).toBe(0);
+    expect(await db.whatsAppMessage.count({ where: { templateKey: { startsWith: "t_" } } })).toBe(0);
   });
 
   it("W5 AC3: flow warnings treat only approved as approved and flag paused/disabled templates", () => {
@@ -387,9 +394,9 @@ describe("W5 AC5: sync imports existing templates without duplicating them", () 
     { nonsense: true },
   ];
 
-  it("W5 AC5: matches by id, then by name; imports the rest; skips OTP and malformed; marks vanished ones missing", async () => {
+  it("W5 AC5: matches by id, then by name + identical text; imports the rest; skips OTP and malformed; marks vanished ones missing", async () => {
     await seedTemplate({ wasiTemplateId: "tpl_1", wasiStatus: "pending", metaTemplateName: "site_visit" });
-    await seedTemplate({ key: "welcome", name: "Welcome", body: "Old local text {{name}}." });
+    await seedTemplate({ key: "welcome", name: "Welcome", body: "Hi {{name}}, welcome to {{company}}!" });
     await seedTemplate({ key: "gone", name: "Gone", wasiTemplateId: "tpl_gone", wasiStatus: "approved", metaTemplateName: "gone" });
     await seedTemplate({ key: "local_only", name: "Local" });
     stubFetch(200, { templates: LIST });
@@ -435,3 +442,206 @@ describe("W5 AC5: sync imports existing templates without duplicating them", () 
     expect(rows[0]).toMatchObject({ wasiStatus: "rejected", rejectionReason: "INVALID_FORMAT", wasiTemplateId: "tpl_1" });
   });
 });
+
+describe("W5 review fixes", () => {
+  const JSON_HEADERS = { "content-type": "application/json" };
+  /** Answers by path + query; anything else is a 404 (and is visible in fetchMock.mock.calls). */
+  const stubRoutes = (routes: Record<string, [number, unknown] | (() => never)>) => {
+    fetchMock = vi.fn(async (u: string) => {
+      const url = new URL(String(u));
+      const r = routes[`${url.pathname}${url.search}`];
+      if (typeof r === "function") return r();
+      const [status, body] = r ?? [404, { error: { code: "not_found", message: "no route" } }];
+      return new Response(JSON.stringify(body), { status, headers: JSON_HEADERS });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+  };
+  const paths = () => fetchMock.mock.calls.map(([u]) => String(u));
+
+  describe("W5 fix 1: connecting syncs templates", () => {
+    const TOKEN = { clientId: "cl_1", apiKey: "wasi_live_NEW", webhookSecret: "whsec_NEW", phoneNumber: "+91 98400 00000" };
+    beforeEach(async () => {
+      for (const [k, v] of Object.entries({ WASI_PARTNER_SECRET: "partner-secret", WASI_REDIRECT_URI: "https://crm.test/api/wasi/callback", APP_URL: "https://crm.test" })) vi.stubEnv(k, v);
+      await db.organization.update({ where: { id: orgId }, data: { wasiStatus: null, wasiApiKeyEnc: null, wasiWebhookSecretEnc: null } });
+    });
+    const connect = async () => {
+      const state = new URL(await startConnect(orgId, "u1")).searchParams.get("state");
+      return completeConnect({ state, code: "code-1", error: null });
+    };
+
+    it("W5 fix 1: after the token exchange, existing templates get their real status with the new key", async () => {
+      await seedTemplate({});
+      stubRoutes({ "/api/partner/token": [200, TOKEN], "/api/v1/templates": [200, { templates: [{ id: "tpl_1", name: "site_visit", category: "Utility", language: "en_US", status: "approved", body: BODY }] }] });
+      expect(await connect()).toMatchObject({ ok: true });
+      expect(paths()).toEqual(["https://wasi.test/api/partner/token", "https://wasi.test/api/v1/templates"]);
+      expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toMatchObject({ authorization: "Bearer wasi_live_NEW" });
+      expect(await tpl()).toMatchObject({ wasiTemplateId: "tpl_1", wasiStatus: "approved" });
+    });
+
+    it("W5 fix 1: a failing or unreachable sync never fails the connect", async () => {
+      await seedTemplate({});
+      stubRoutes({ "/api/partner/token": [200, TOKEN], "/api/v1/templates": [500, { error: { message: "boom" } }] });
+      expect(await connect()).toMatchObject({ ok: true });
+      expect((await org()).wasiStatus).toBe("connected");
+      stubRoutes({ "/api/partner/token": [200, TOKEN], "/api/v1/templates": () => { throw new TypeError("fetch failed"); } });
+      expect(await connect()).toMatchObject({ ok: true });
+      expect((await tpl()).wasiStatus).toBeNull();
+    });
+  });
+
+  describe("W5 fix 2: unfillable variables", () => {
+    it("W5 fix 2: an old template with {{1}} can be deactivated and renamed; text edits and re-activating are still checked", async () => {
+      const t = await seedTemplate({ body: "Hi {{1}}, your order is ready." });
+      expect((await patch(t.id, { active: false })).status).toBe(200);
+      expect((await patch(t.id, { name: "Old order note" })).status).toBe(200);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect((await patch(t.id, { body: "Hi {{1}}, it shipped." })).status).toBe(400);
+      expect((await patch(t.id, { active: true })).status).toBe(400); // would be submitted
+      expect(await tpl()).toMatchObject({ active: false, name: "Old order note", body: "Hi {{1}}, your order is ready." });
+    });
+
+    it("W5 fix 2: sync imports templates Zeedra can't fill as inactive", async () => {
+      stubFetch(200, [
+        { id: "p1", name: "positional", category: "Utility", language: "en_US", status: "approved", body: "Hi {{1}}, order {{2}} shipped." },
+        { id: "u1", name: "unknown_var", category: "Utility", language: "en_US", status: "approved", body: "Hi {{customer_name}}, thanks." },
+        { id: "ok", name: "fine", category: "Utility", language: "en_US", status: "approved", body: "Hi {{name}}, thanks." },
+      ]);
+      expect((await sync()).json).toMatchObject({ imported: 3 });
+      expect(await tpl({ key: "positional" })).toMatchObject({ active: false, wasiStatus: "approved" });
+      expect((await tpl({ key: "unknown_var" })).active).toBe(false);
+      expect((await tpl({ key: "fine" })).active).toBe(true);
+    });
+  });
+
+  describe("W5 fix 3: paging; missing only when the list is complete", () => {
+    const item = (id: string, name: string) => ({ id, name, category: "Utility", language: "en_US", status: "approved", body: `Hi {{name}}, ${name} here.` });
+    beforeEach(async () => {
+      await seedTemplate({ key: "gone", metaTemplateName: "gone", wasiTemplateId: "tpl_gone", wasiStatus: "approved" });
+    });
+
+    it("W5 fix 3: follows next_cursor to the end, then marks unlisted templates missing", async () => {
+      stubRoutes({
+        "/api/v1/templates": [200, { templates: [item("a", "alpha")], next_cursor: "c2" }],
+        "/api/v1/templates?cursor=c2": [200, { templates: [item("b", "beta")], next_cursor: null }],
+      });
+      expect((await sync()).json).toMatchObject({ imported: 2, missing: 1 });
+      expect((await tpl({ key: "gone" })).wasiStatus).toBe("missing");
+    });
+
+    it("W5 fix 3: follows a same-host paging.next link", async () => {
+      stubRoutes({
+        "/api/v1/templates": [200, { data: [item("a", "alpha")], paging: { next: "https://wasi.test/api/v1/templates?after=X" } }],
+        "/api/v1/templates?after=X": [200, { data: [item("b", "beta")], paging: {} }],
+      });
+      expect((await sync()).json).toMatchObject({ imported: 2, missing: 1 });
+    });
+
+    it("W5 fix 3: an unusable, foreign or repeating next page: nothing is marked missing and the key never leaves Wasi", async () => {
+      stubRoutes({ "/api/v1/templates": [200, { templates: [item("a", "alpha")], has_more: true }] });
+      expect((await sync()).json).toMatchObject({ imported: 1, missing: 0 });
+
+      stubRoutes({ "/api/v1/templates": [200, { templates: [item("a", "alpha")], next: "https://evil.test/api/v1/templates?p=2" }] });
+      expect((await sync()).json).toMatchObject({ missing: 0 });
+      expect(paths().every((u) => u.startsWith("https://wasi.test/"))).toBe(true);
+
+      stubRoutes({ "/api/v1/templates": [200, { templates: [item("a", "alpha")], next: "/api/v1/templates" }] });
+      expect((await sync()).json).toMatchObject({ missing: 0 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect((await tpl({ key: "gone" })).wasiStatus).toBe("approved");
+    });
+  });
+
+  it("W5 fix 4: deleting a submitted template while WhatsApp needs attention is refused (409) and nothing is deleted", async () => {
+    const t = await seedTemplate({ wasiTemplateId: "tpl_1", wasiStatus: "approved", metaTemplateName: "site_visit" });
+    const local = await seedTemplate({ key: "draft_only" });
+    for (const wasiStatus of ["reconnect_needed", "payment_needed"]) {
+      await db.organization.update({ where: { id: orgId }, data: { wasiStatus } });
+      const r = await remove(t.id);
+      expect(r.status).toBe(409);
+      expect(r.json.error).toMatch(/connection/);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await db.messageTemplate.count({ where: { id: t.id } })).toBe(1);
+    expect((await remove(local.id)).status).toBe(200); // never submitted: nothing to bring back
+  });
+
+  describe("W5 fix 5: webhook and sync never touch drafts", () => {
+    it("W5 fix 5: the webhook only updates templates linked to Wasi", async () => {
+      await seedTemplate({ metaTemplateName: "site_visit", wasiStatus: null });
+      expect((await deliver(statusEvent("APPROVED"))).status).toBe(200);
+      expect((await tpl()).wasiStatus).toBeNull();
+    });
+
+    it("W5 fix 5: no language and several matches → nothing changes; one match → updated", async () => {
+      await seedTemplate({ metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "pending" });
+      await seedTemplate({ key: "site_visit_hi", language: "hi", metaTemplateName: "site_visit", wasiTemplateId: "tpl_2", wasiStatus: "pending" });
+      await deliver(statusEvent("APPROVED", { message_template_language: undefined }));
+      expect((await tpl()).wasiStatus).toBe("pending");
+      expect((await tpl({ key: "site_visit_hi" })).wasiStatus).toBe("pending");
+      await db.messageTemplate.delete({ where: { organizationId_key: { organizationId: orgId, key: "site_visit_hi" } } });
+      await deliver(statusEvent("APPROVED", { message_template_language: undefined, enqueued_at: "2026-12-22T01:00:00Z" }));
+      expect((await tpl()).wasiStatus).toBe("approved");
+    });
+
+    it("W5 fix 5: a local draft with the same name but other text is kept; Wasi's comes in under its own key", async () => {
+      await seedTemplate({ key: "welcome", name: "Welcome", body: "My new draft text for {{name}}." });
+      stubFetch(200, { templates: [{ id: "tpl_9", name: "welcome", category: "Utility", language: "en_US", status: "approved", body: "Hi {{name}}, welcome!" }] });
+      expect((await sync()).json).toMatchObject({ linked: 0, imported: 1 });
+      expect(await tpl({ key: "welcome" })).toMatchObject({ body: "My new draft text for {{name}}.", wasiTemplateId: null, wasiStatus: null });
+      expect(await tpl({ key: "welcome_2" })).toMatchObject({ body: "Hi {{name}}, welcome!", wasiTemplateId: "tpl_9", wasiStatus: "approved" });
+    });
+  });
+
+  describe("W5 fix 6: paused or disabled templates in broadcasts and manual sends", () => {
+    let userId = "";
+    beforeEach(async () => {
+      await db.notification.deleteMany();
+      await db.broadcast.deleteMany();
+      userId = session.userId = (await db.user.create({ data: { organizationId: orgId, name: "Owner", email: `o-${crypto.randomUUID()}@t.test`, passwordHash: "x" } })).id;
+      await db.lead.create({ data: { organizationId: orgId, code: "LD-1", name: "Ravi Kumar", phone: "919811111111" } });
+    });
+    afterEach(() => {
+      session.userId = "u1";
+    });
+
+    it("W5 fix 6: creating a broadcast with a paused template is refused with the reason", async () => {
+      await seedTemplate({ metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "paused" });
+      const res = await broadcastRoute(req("/api/broadcasts", "POST", { name: "Offer", templateKey: "site_visit", audience: {} }), { params: Promise.resolve({}) });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/paused by WhatsApp/);
+      expect(await db.broadcast.count()).toBe(0);
+    });
+
+    const scheduled = () => db.broadcast.create({ data: { organizationId: orgId, name: "Offer", templateKey: "site_visit", audience: {}, scheduledAt: new Date(Date.now() - 60_000), total: 1, createdById: userId } });
+
+    it("W5 fix 6: a running broadcast whose template got paused is held (no sends, no failures) until reinstated", async () => {
+      await seedTemplate({ metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "paused" });
+      const b = await scheduled();
+      await runNurture();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await db.broadcast.findUniqueOrThrow({ where: { id: b.id } })).toMatchObject({ status: "SENDING", failed: 0, processed: 0 });
+    });
+
+    it("W5 fix 6: a disabled template cancels the broadcast once and tells its creator", async () => {
+      await seedTemplate({ metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "disabled" });
+      const b = await scheduled();
+      await runNurture();
+      await runNurture();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(await db.broadcast.findUniqueOrThrow({ where: { id: b.id } })).toMatchObject({ status: "CANCELLED", failed: 0 });
+      const notes = await db.notification.findMany({ where: { userId } });
+      expect(notes).toHaveLength(1);
+      expect(notes[0].body).toMatch(/disabled by WhatsApp/);
+    });
+
+    it("W5 fix 6: a manual send of a paused template answers 400 with the reason", async () => {
+      await seedTemplate({ metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "paused" });
+      const lead = await db.lead.findFirstOrThrow({ where: { organizationId: orgId } });
+      const res = await whatsappRoute(req("/api/whatsapp", "POST", { action: "send", leadId: lead.id, templateKey: "site_visit" }), { params: Promise.resolve({}) });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toMatch(/paused by WhatsApp/);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+});
+

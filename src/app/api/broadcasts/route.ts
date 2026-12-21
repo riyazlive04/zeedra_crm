@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/errors";
 import { audienceWhere, parseGraph, runNurture } from "@/lib/nurture/engine";
 import { validateFlow } from "@/lib/nurture/types";
 import { audienceSchema } from "@/lib/nurture/schema";
+import { templateBlockedReason } from "@/lib/wasi-templates";
 
 export const GET = route(null, async ({ session }) => {
   const list = await db.broadcast.findMany({ where: { organizationId: session.orgId }, orderBy: { createdAt: "desc" }, take: 100, omit: { queue: true } });
@@ -28,8 +29,12 @@ const createSchema = z.object({
 export const POST = route("automations:manage", async ({ req, session }) => {
   const input = await parseBody(req, createSchema);
   if (!input.templateKey === !input.flowId) throw new ApiError(400, "Choose either a template or a flow");
-  if (input.templateKey && !(await db.messageTemplate.findFirst({ where: { organizationId: session.orgId, key: input.templateKey, active: true } })))
-    throw new ApiError(400, "Template not found or inactive");
+  if (input.templateKey) {
+    const t = await db.messageTemplate.findFirst({ where: { organizationId: session.orgId, key: input.templateKey, active: true } });
+    if (!t) throw new ApiError(400, "Template not found or inactive");
+    const blocked = templateBlockedReason(t);
+    if (blocked) throw new ApiError(400, blocked);
+  }
   if (input.flowId) {
     const flow = await db.flow.findFirst({ where: { organizationId: session.orgId, id: input.flowId } });
     if (!flow) throw new ApiError(400, "Flow not found");

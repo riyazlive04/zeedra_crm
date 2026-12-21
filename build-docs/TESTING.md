@@ -116,6 +116,10 @@
 - `tests/wasi-webhook.test.ts`: W3 asserted template events are *not* recorded, which W5 changes by design. That test now covers lead and unknown events only.
 - Failures found: one test bug (two sends reused one provider id, which hit the unique constraint). The code was not changed.
 - CRM 252/252 (17 files). `tsc` clean. `next build` OK (warnings as before: jose Edge, workspace root in a worktree).
+- W5 review fixes: +15 tests (`W5 fix 1`–`6`): connect → sync with the new key, and a failing or thrown sync doesn't fail the connect; old `{{1}}` template can be deactivated, while text edits and re-activating are checked; unfillable imports inactive; paging via `next_cursor` / `paging.next`, while unusable, foreign-host or repeating next pages mark nothing missing; 409 delete; webhook ignores drafts and ambiguous names; draft kept, Wasi copy imported as `_2`; paused broadcast refused or held, disabled cancelled with one notification; manual send 400.
+- The AC3 paused test now runs on a connected org with a sealed key, with a positive control that reaches Wasi.
+- `tests/wasi-connect.test.ts`: two W2 assertions counted every fetch. They now count token-exchange calls, since the template sync after connect is intended.
+- CRM 323/323 (19 files). `tsc` clean. `next build` OK.
 
 ### W6 wasi-leads (2026-12-21)
 - New `tests/wasi-leads.test.ts` (16), named `W6 AC<n>`. AC1 (through the signed webhook route): one lead with mapped fields and activity; replay and changed-envelope redelivery create nothing; no phone → stored with reason; name/phone from answers, Instagram source; malformed → 400; failure → 500, claim released, redelivery creates. AC2: pages c1 → c2 → null, stores `c2`, next run resumes there; de-dup against webhook leads and by phone; 401/402 flip status and keep cursor; network error mid-run keeps the last page's cursor; 403 not_enabled; scheduler only connected orgs, one failing org doesn't stop others. AC3: schema has no `metaPage*`, migration drops them and keeps `MetaLead`; old routes/service gone, no source references.
