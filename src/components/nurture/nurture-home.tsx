@@ -13,7 +13,7 @@ import { CONDITION_FIELDS } from "@/lib/automation/types";
 import { FLOW_RECIPES, FLOW_TRIGGER_LABELS, type Audience } from "@/lib/nurture/types";
 
 type FlowRow = { id: string; name: string; description: string | null; active: boolean; updatedAt: string; steps: number; trigger: string; keywords: string[]; inFlow: number; completed: number; stopped: number };
-type Template = { key: string; name: string; body: string; metaTemplateName: string | null };
+type Template = { key: string; name: string; body: string; wasiStatus: string | null };
 type Analytics = { sent: number; delivered: number; read: number; failed: number; automated: number; inbound: number; optedOut: number };
 type BroadcastRow = { id: string; name: string; templateKey: string | null; flowId: string | null; status: string; scheduledAt: string; total: number; processed: number; failed: number; createdAt: string; delivery: { sent: number; delivered: number; read: number; failed: number } };
 
@@ -205,10 +205,12 @@ function BroadcastsTab({ canEdit, templates, flows }: { canEdit: boolean; templa
           {mode === "template" ? (
             <div>
               <select value={templateKey} onChange={(e) => setTemplateKey(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2">
-                {templates.map((t) => <option key={t.key} value={t.key}>{t.name}{t.metaTemplateName ? " ✓" : ""}</option>)}
+                {templates.map((t) => <option key={t.key} value={t.key}>{t.name}{t.wasiStatus === "approved" ? " ✓" : ""}</option>)}
               </select>
               {tpl && <p className="mt-2 whitespace-pre-wrap rounded-lg bg-[#e5ddd5] p-2 text-xs text-slate-700"><span className="block rounded-md bg-white p-2">{tpl.body}</span></p>}
-              {tpl && !tpl.metaTemplateName && <p className="mt-1 text-xs text-amber-700">Not Meta-approved: it will only reach leads who messaged you in the last 24 h.</p>}
+              {tpl && (tpl.wasiStatus === "paused" || tpl.wasiStatus === "disabled" ? (
+                <p className="mt-1 text-xs text-rose-700">This template is {tpl.wasiStatus} by WhatsApp, so it can&apos;t be sent. Pick another one.</p>
+              ) : tpl.wasiStatus !== "approved" && <p className="mt-1 text-xs text-amber-700">Not Meta-approved: it will only reach leads who messaged you in the last 24 h.</p>)}
             </div>
           ) : (
             <select value={flowId} onChange={(e) => setFlowId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2">

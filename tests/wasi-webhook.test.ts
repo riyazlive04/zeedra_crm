@@ -190,8 +190,8 @@ describe("AC5: account_update is stored and shown; other events → 200", () => 
     expect(org.wasiStatus).toBe("connected"); // shown, not acted on
   });
 
-  it("template, lead and unknown events are acknowledged without being recorded", async () => {
-    for (const event of ["message_template_status_update", "lead.received", "something.new"]) {
+  it("lead and unknown events are acknowledged without being recorded (template events: W5, tests/wasi-templates.test.ts)", async () => {
+    for (const event of ["lead.received", "something.new"]) {
       expect((await deliver({ event, data: { id: "x" } })).status).toBe(200);
     }
     expect(await db.processedWasiEvent.count()).toBe(0);

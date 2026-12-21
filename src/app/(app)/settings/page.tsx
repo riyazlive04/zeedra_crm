@@ -94,7 +94,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               ).map((r) => ({ id: r.id, name: r.name, baseRole: r.baseRole, modules: Array.isArray(r.modules) ? (r.modules as string[]) : [], userCount: r._count.users }))}
             />
           )}
-          {tab === "templates" && <TemplatesPanel templates={await db.messageTemplate.findMany({ where: { organizationId: session.orgId }, orderBy: { name: "asc" } })} />}
+          {tab === "templates" && <TemplatesPanel templates={await db.messageTemplate.findMany({ where: { organizationId: session.orgId }, orderBy: { name: "asc" } })} wasi={org.wasiStatus} />}
           {tab === "integrations" && (
             <IntegrationsPanel
               meta={{

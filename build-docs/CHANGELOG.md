@@ -76,3 +76,11 @@ _(one entry per feature commit)_
 - Cancelled key / unpaid plan flip the org to `reconnect_needed` / `payment_needed`; later sends fail with the reason without calling Wasi. 429 retried once; sends paced to 4/s per server instance.
 - Paste-a-token mode removed: Graph send, `/api/webhooks/whatsapp`, Settings manual form, `waPhoneNumberId/waAccessToken/waBusinessId` (migration `20261221030000_wasi_send`), `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET`. New `WhatsAppMessage.wasiMessageId`.
 - Docs (DEPLOYMENT, INTEGRATIONS), CI env, smoke test and "Cloud API" wording updated for Wasi.
+
+## W5 wasi-templates (2026-12-21)
+- Templates are submitted to Meta through Wasi on save (POST / PUT back to review), deleted there first, and show Meta's real status: approved, in review, rejected with reason, paused, disabled, missing, or not submitted.
+- `message_template_status_update` webhook updates the status. "Sync from WhatsApp" links and imports the tenant's existing templates without duplicates.
+- Only approved templates are sent as WhatsApp templates; paused or disabled ones are blocked. Nurture and broadcast warnings use the real status.
+- Wasi errors (validation, unreachable, 401/402) are shown in the editor; the template is kept as not submitted and saving again retries.
+- Migration `20261221040000_wasi_templates` (3 nullable columns on `MessageTemplate`).
+

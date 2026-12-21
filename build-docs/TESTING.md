@@ -104,3 +104,16 @@
 - One failure, a test bug: AC4 returned the same wamid for two sends, which the unique `providerId` rejects; Meta ids are unique, so the stub now returns two.
 - CRM 247/247 (16 files). `tsc` clean. `next build` passes (only the existing jose Edge-runtime warning).
 - Review fixes on main: button titles are cut by character (no split emoji) and de-duplicated; new test. CRM 248/248. `tsc` clean except stale `.next/types` for the deleted route (the user's dev server was running; the next build regenerates them).
+
+### W5 wasi-templates (2026-12-21)
+- New `tests/wasi-templates.test.ts` (34), named `W5 AC<n>`.
+  - AC1: exact POST body with `bodyParamExamples` and the Bearer key; name, category and language mapping; unknown variable → 400 with no call and nothing stored; local-only and inactive templates aren't submitted; PUT on a text edit; locked fields; delete in Wasi first (refusal keeps it, 404 deletes); every `leadTemplateVars` key and default-template variable has a sample; RBAC.
+  - AC2: through the real webhook route with HMAC: approved and recorded, replay is a duplicate; rejected with reason, then cleared; paused/disabled per language; unknown event or template; bad signature; another tenant untouched.
+  - AC3: `sendWhatsApp` payload `type` is `template` only when approved (`text` for pending, rejected or not submitted); paused is blocked before any call; `flowWarnings` uses the status.
+  - AC4: invalid_template_body/params_mismatch/validation_failed messages with details; retry by saving again; unreachable; refused edit keeps the old text; 404 edit → missing → resubmitted; 401/402 and an unreadable key flip the org status.
+  - AC5: id, then name matching; import; skip Authentication and malformed; missing; no duplicates on re-sync; key clash `_2`; bad answer changes nothing.
+- `tests/nurture.test.ts`: the fixture now uses `wasiStatus` (the new `flowWarnings` input); assertions are unchanged.
+- `tests/wasi-webhook.test.ts`: W3 asserted template events are *not* recorded, which W5 changes by design. That test now covers lead and unknown events only.
+- Failures found: one test bug (two sends reused one provider id, which hit the unique constraint). The code was not changed.
+- CRM 252/252 (17 files). `tsc` clean. `next build` OK (warnings as before: jose Edge, workspace root in a worktree).
+

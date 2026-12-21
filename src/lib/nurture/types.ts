@@ -284,14 +284,15 @@ export interface FlowWarning {
 
 /**
  * Non-blocking advice shown in the editor. Mainly: which message steps can go out when the customer
- * hasn't written in the last 24 hours, so they need a Meta-approved template on the live Cloud API.
+ * hasn't written in the last 24 hours, so they need a template Meta approved (W5: `wasiStatus`, not a typed name).
  * Walks every path, tracking the worst case "minutes since the customer last wrote".
  */
-export function flowWarnings(graph: FlowGraph, templates: { key: string; metaTemplateName: string | null }[]): FlowWarning[] {
+export function flowWarnings(graph: FlowGraph, templates: { key: string; wasiStatus: string | null }[]): FlowWarning[] {
   const out: FlowWarning[] = [];
   const start = triggerNode(graph);
   if (!start) return out;
-  const approved = new Set(templates.filter((t) => t.metaTemplateName).map((t) => t.key));
+  const approved = new Set(templates.filter((t) => t.wasiStatus === "approved").map((t) => t.key));
+  const blocked = new Map(templates.filter((t) => t.wasiStatus === "paused" || t.wasiStatus === "disabled").map((t) => [t.key, t.wasiStatus]));
   const customerWroteFirst = start.data.trigger === "KEYWORD" || start.data.trigger === "WHATSAPP_RECEIVED";
   const CLOSED = Number.POSITIVE_INFINITY;
   const worst = new Map<string, number>();
@@ -328,6 +329,8 @@ export function flowWarnings(graph: FlowGraph, templates: { key: string; metaTem
   for (const n of graph.nodes) {
     const d = n.data;
     if (d.kind !== "message" || !worst.has(n.id)) continue;
+    if (d.templateKey && blocked.has(d.templateKey))
+      out.push({ nodeId: n.id, text: `This template is ${blocked.get(d.templateKey)} by WhatsApp, so this step can't send. Pick another template or edit it in Settings.` });
     const isApproved = !!d.templateKey && approved.has(d.templateKey);
     if (worst.get(n.id) === CLOSED && !isApproved) {
       out.push({

@@ -117,7 +117,8 @@ export async function sendWhatsApp(opts: {
     });
     if (!t || !t.active) throw new Error(`Template "${opts.templateKey}" not found or inactive`);
     body = renderTemplate(t.body, opts.vars ?? {});
-    if (t.metaTemplateName) {
+    if (t.wasiStatus === "paused" || t.wasiStatus === "disabled") throw new Error(`Template "${opts.templateKey}" is ${t.wasiStatus} by WhatsApp and can't be sent`);
+    if (t.metaTemplateName && t.wasiStatus === "approved") {
       metaTemplate = {
         name: t.metaTemplateName,
         // Wasi needs every named parameter, none empty.

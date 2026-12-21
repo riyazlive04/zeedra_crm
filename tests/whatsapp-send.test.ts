@@ -41,7 +41,7 @@ const makeOrg = async (data: Record<string, unknown> = {}) =>
 const connectedOrg = (key = KEY_A) => makeOrg({ wasiStatus: "connected", wasiApiKeyEnc: seal(key) });
 const orgStatus = async (id: string) => (await db.organization.findUniqueOrThrow({ where: { id } })).wasiStatus;
 const stored = (id: string) => db.whatsAppMessage.findUniqueOrThrow({ where: { id } });
-const addTemplate = (organizationId: string, data: { key: string; body: string; metaTemplateName?: string | null }) =>
+const addTemplate = (organizationId: string, data: { key: string; body: string; metaTemplateName?: string | null; wasiStatus?: string | null }) =>
   db.messageTemplate.create({ data: { organizationId, name: data.key, ...data } });
 
 beforeEach(async () => {
@@ -79,7 +79,7 @@ describe("W4 AC1: documented request shapes with the tenant's bearer key; 201 st
 
   it("W4 AC1: template → {to, type:template, template, params} by variable name, no language field, empty values sent as '-'", async () => {
     const orgId = await connectedOrg();
-    await addTemplate(orgId, { key: "quote", body: "Hi {{name}}, your {{kw}} kW quote is ready. {{name}}, call {{phone}}", metaTemplateName: "quote_ready" });
+    await addTemplate(orgId, { key: "quote", body: "Hi {{name}}, your {{kw}} kW quote is ready. {{name}}, call {{phone}}", metaTemplateName: "quote_ready", wasiStatus: "approved" }); // W5: only approved templates go out as templates
     const r = await sendWhatsApp({ orgId, phone: PHONE, templateKey: "quote", vars: { name: "Ravi", kw: 5, phone: "  " } });
 
     expect(sent().body).toEqual({ to: PHONE, type: "template", template: "quote_ready", params: { name: "Ravi", kw: "5", phone: "-" } });

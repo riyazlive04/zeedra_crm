@@ -123,7 +123,7 @@ describe("editing branches", () => {
 });
 
 describe("24-hour window warnings", () => {
-  const tpl = [{ key: "welcome_ok", metaTemplateName: "welcome_v1" }, { key: "draft", metaTemplateName: null }];
+  const tpl = [{ key: "welcome_ok", wasiStatus: "approved" }, { key: "draft", wasiStatus: null }];
   const msg = (body: string, templateKey: string | null = null, buttons: string[] = []): FlowNodeData => ({ kind: "message", templateKey, body, buttons });
 
   it("flags a free-text first message after a lead event", () => {

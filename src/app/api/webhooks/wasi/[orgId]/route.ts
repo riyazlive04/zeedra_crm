@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { open } from "@/lib/secret-box";
 import { fromWasi, processWaChange } from "@/lib/whatsapp-inbound";
+import { applyTemplateStatus } from "@/lib/wasi-templates";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +75,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
         await db.organization.update({ where: { id: orgId }, data: { wasiAccountNotice: name, wasiAccountNoticeAt: new Date() } });
         break;
       }
+      case "message_template_status_update":
+        await applyTemplateStatus(orgId, data);
+        break;
       default:
         // message_template_status_update (W5), lead.received (W6) and anything new: acknowledged, not recorded.
         console.info("[wasi] event not handled", event);
