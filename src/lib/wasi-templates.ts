@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "./db";
 import { templateVariables } from "./text";
 import { TEMPLATE_SAMPLE_VARS } from "./template-vars";
-import { statusFromHttp, wasiOrigin, wasiRequest, WasiKeyError } from "./wasi";
+import { statusFromHttp, wasiRequest, WasiKeyError } from "./wasi";
 
 // W5: WhatsApp templates are submitted to Meta through Wasi (build-docs/features/wasi-templates.md).
 // Only for organisations connected through Wasi; for the others templates stay local.
@@ -68,7 +68,8 @@ async function call(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", pa
 /** Status code for Zeedra's API when a Wasi call failed. */
 export const httpFor = (status: number) => ([400, 404, 409].includes(status) ? status : 502);
 
-const created = z.object({ id: z.union([z.string().min(1), z.number()]).transform(String).optional(), status: z.string().optional() }).passthrough();
+const idString = z.union([z.string().min(1), z.number()]).transform(String);
+const created = z.object({ id: idString.optional(), status: z.string().optional(), meta_template_id: idString.nullish() }).passthrough();
 
 /**
  * Submits a template: POST for a new one, PUT (back to review) for one Wasi already has.
@@ -94,7 +95,13 @@ export async function submitTemplate(orgId: string, t: MessageTemplate): Promise
   const w = created.safeParse(r.data);
   const template = await db.messageTemplate.update({
     where: { id: t.id },
-    data: { metaTemplateName: name, wasiTemplateId: (w.success && w.data.id) || t.wasiTemplateId, wasiStatus: normStatus(w.success ? w.data.status : null), rejectionReason: null },
+    data: {
+      metaTemplateName: name,
+      wasiTemplateId: (w.success && w.data.id) || t.wasiTemplateId,
+      metaTemplateId: (w.success && w.data.meta_template_id) || t.metaTemplateId,
+      wasiStatus: normStatus(w.success ? w.data.status : null),
+      rejectionReason: null,
+    },
   });
   return { template, error: null };
 }
@@ -114,9 +121,9 @@ export const templateBlockedReason = (t: { key: string; wasiStatus: string | nul
 const EVENT_STATUS: Record<string, string> = { APPROVED: "approved", REJECTED: "rejected", PAUSED: "paused", DISABLED: "disabled", PENDING: "pending", REINSTATED: "approved" };
 
 /**
- * `message_template_status_update`: `data` is Meta's notification (event, message_template_name,
- * message_template_language, reason; its id is Meta's, not Wasi's), so templates match by name and language,
- * among those submitted to Wasi. Without a language and with several matches it doesn't guess.
+ * `message_template_status_update`: `data` is Meta's notification (event, message_template_id = Meta's id,
+ * message_template_name, message_template_language, reason). Matches Meta's id first (answers §2.5), then name +
+ * language among templates submitted to Wasi. Without a language and with several matches it doesn't guess.
  * Returns how many templates changed; unknown events and templates are acknowledged and change nothing.
  */
 export async function applyTemplateStatus(orgId: string, data: Record<string, unknown>): Promise<number> {
@@ -129,6 +136,11 @@ export async function applyTemplateStatus(orgId: string, data: Record<string, un
   }
   const lang = typeof data.message_template_language === "string" && data.message_template_language ? data.message_template_language : null;
   const reason = status === "rejected" && typeof data.reason === "string" && data.reason !== "NONE" ? data.reason.slice(0, 200) : null;
+  const metaId = typeof data.message_template_id === "string" || typeof data.message_template_id === "number" ? String(data.message_template_id) : "";
+  if (metaId) {
+    const n = (await db.messageTemplate.updateMany({ where: { organizationId: orgId, metaTemplateId: metaId }, data: { wasiStatus: status, rejectionReason: reason } })).count;
+    if (n) return n;
+  }
   const ids = (await db.messageTemplate.findMany({ where: { organizationId: orgId, metaTemplateName: name, wasiTemplateId: { not: null } }, select: { id: true, language: true } }))
     .filter((t) => !lang || toWasiLanguage(t.language) === lang)
     .map((t) => t.id);
@@ -141,7 +153,8 @@ export async function applyTemplateStatus(orgId: string, data: Record<string, un
 }
 
 const listed = z.object({
-  id: z.union([z.string().min(1), z.number()]).transform(String),
+  id: idString,
+  meta_template_id: idString.nullish(),
   name: z.string().min(1).max(512),
   category: z.string().optional(),
   language: z.string().max(20).default("en_US"),
@@ -151,59 +164,17 @@ const listed = z.object({
 
 export type SyncResult = { linked: number; imported: number; missing: number; skipped: number };
 
-const MAX_PAGES = 20;
-const LIST = "/api/v1/templates";
-const nonEmpty = (v: unknown) => (typeof v === "string" && v ? v : null);
-
-/** A next-page link Wasi gave: same host and the templates list only (the key must never go elsewhere). Null = unusable. */
-function nextPath(next: string): string | null {
-  if (/^https?:\/\//i.test(next)) {
-    let u: URL;
-    try {
-      u = new URL(next);
-    } catch {
-      return null;
-    }
-    return u.origin === wasiOrigin() && u.pathname === LIST ? `${u.pathname}${u.search}` : null;
-  }
-  if (next.startsWith("/")) return next.split("?")[0] === LIST ? next : null;
-  return `${LIST}?cursor=${encodeURIComponent(next)}`; // a bare cursor (parameter name undocumented)
-}
-
-/**
- * One page of the list. Wrapper and paging are undocumented: items in a bare array, `templates` or `data`;
- * more pages if `next`, `next_cursor`, `paging.next`, `paging.cursors.after` or `has_more` + `cursor` say so.
- */
-function readPage(d: unknown): { items: unknown[] | null; more: boolean; next: string | null } {
-  if (Array.isArray(d)) return { items: d, more: false, next: null };
-  const o = (d && typeof d === "object" ? d : {}) as Record<string, unknown>;
-  const items = Array.isArray(o.templates) ? o.templates : Array.isArray(o.data) ? o.data : null;
-  const paging = (o.paging && typeof o.paging === "object" ? o.paging : {}) as { next?: unknown; cursors?: { after?: unknown } };
-  const next = nonEmpty(o.next_cursor) ?? nonEmpty(o.next) ?? nonEmpty(paging.next) ?? (paging.next ? nonEmpty(paging.cursors?.after) : null) ?? (o.has_more === true ? nonEmpty(o.cursor) : null);
-  return { items, more: Boolean(next) || o.has_more === true, next };
-}
-
 /**
  * Pulls every template from Wasi: matches by Wasi id, then by name + language + identical text (a local draft is
  * never overwritten); imports the tenant's other templates (inactive when Zeedra can't fill their variables);
- * marks submitted ones Wasi no longer has as `missing`, but only when the whole list was read.
+ * marks submitted ones Wasi no longer has as `missing`.
  */
 export async function syncTemplates(orgId: string): Promise<SyncResult | { error: string; status: number }> {
-  const raw: unknown[] = [];
-  let path: string | null = LIST;
-  let complete = false;
-  const seen = new Set<string>();
-  for (let page = 0; path && page < MAX_PAGES; page++) {
-    const r = await call(orgId, "GET", path);
-    if (!r.ok) return { error: r.error, status: r.status };
-    const p = readPage(r.data);
-    if (!p.items) return { error: "Unexpected answer from WhatsApp (Wasi). Try again later.", status: 502 };
-    raw.push(...p.items);
-    if (!p.more) complete = true;
-    seen.add(path);
-    path = p.next ? nextPath(p.next) : null;
-    if (path && seen.has(path)) path = null; // the same page again: stop, list not known complete
-  }
+  // Not paged: a bare array of every template on the account (answers §2.3).
+  const r = await call(orgId, "GET", "/api/v1/templates");
+  if (!r.ok) return { error: r.error, status: r.status };
+  if (!Array.isArray(r.data)) return { error: "Unexpected answer from WhatsApp (Wasi). Try again later.", status: 502 };
+  const raw: unknown[] = r.data;
 
   const remote = raw.map((x) => listed.safeParse(x)).flatMap((p) => (p.success ? [p.data] : []));
   const out: SyncResult = { linked: 0, imported: 0, missing: 0, skipped: raw.length - remote.length };
@@ -230,7 +201,7 @@ export async function syncTemplates(orgId: string): Promise<SyncResult | { error
       done.add(local.id);
       await db.messageTemplate.update({
         where: { id: local.id },
-        data: { wasiTemplateId: w.id, wasiStatus: status, metaTemplateName: w.name, rejectionReason: status === "rejected" ? local.rejectionReason : null, ...(body ? { body } : {}), ...(category ? { category } : {}) },
+        data: { wasiTemplateId: w.id, metaTemplateId: w.meta_template_id ?? local.metaTemplateId, wasiStatus: status, metaTemplateName: w.name, rejectionReason: status === "rejected" ? local.rejectionReason : null, ...(body ? { body } : {}), ...(category ? { category } : {}) },
       });
       out.linked++;
       continue;
@@ -246,7 +217,7 @@ export async function syncTemplates(orgId: string): Promise<SyncResult | { error
     try {
       await db.messageTemplate.create({
         data: {
-          organizationId: orgId, key, name: w.name.slice(0, 80), category, language: fromWasiLanguage(w.language), body, metaTemplateName: w.name, wasiTemplateId: w.id, wasiStatus: status,
+          organizationId: orgId, key, name: w.name.slice(0, 80), category, language: fromWasiLanguage(w.language), body, metaTemplateName: w.name, wasiTemplateId: w.id, metaTemplateId: w.meta_template_id ?? null, wasiStatus: status,
           // Positional ({{1}}) or unknown variables: Zeedra can't fill them, so it isn't used until edited.
           active: unknownTemplateVars(body).length === 0,
         },
@@ -259,9 +230,7 @@ export async function syncTemplates(orgId: string): Promise<SyncResult | { error
     }
   }
 
-  if (complete) {
-    const gone = locals.filter((l) => !done.has(l.id) && l.wasiTemplateId && !remoteIds.has(l.wasiTemplateId)).map((l) => l.id);
-    if (gone.length) out.missing = (await db.messageTemplate.updateMany({ where: { id: { in: gone } }, data: { wasiTemplateId: null, wasiStatus: "missing" } })).count;
-  }
+  const gone = locals.filter((l) => !done.has(l.id) && l.wasiTemplateId && !remoteIds.has(l.wasiTemplateId)).map((l) => l.id);
+  if (gone.length) out.missing = (await db.messageTemplate.updateMany({ where: { id: { in: gone } }, data: { wasiTemplateId: null, wasiStatus: "missing" } })).count;
   return out;
 }

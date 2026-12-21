@@ -54,3 +54,5 @@ A tenant owner or admin connects their WhatsApp number to Zeedra without leaving
 - Settings card: Connect (popup, full-page fallback when blocked), Reconnect for `reconnect_needed`, pay link for `payment_needed`, Disconnect (reminds the tenant to also disconnect in Wasi). Status refreshed from Wasi when the card opens.
 - Schema: `wasi*` fields on Organization and `WasiConnectState`; the migration `20261221020000_wasi_connection` was regenerated (it had never been applied).
 - Differences from the doc above: `isWhatsAppConnected` keeps the legacy branch until W4 removes paste-a-token mode. The legacy form is shown only to organisations that already saved legacy credentials (inside "Manual setup, being retired").
+
+- **Superseded by W7 (2026-12-21):** Disconnect revokes the key at Wasi first. Wasi cuts `window.opener`, so the Settings tab polls the status while connecting. See [wasi-contract-fixes](wasi-contract-fixes.md).

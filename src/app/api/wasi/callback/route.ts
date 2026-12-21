@@ -14,7 +14,7 @@ const MESSAGES: Record<string, string> = {
 /**
  * Wasi sends the browser here (the registered redirect_uri) with ?code&state or ?error&state.
  * Public route: the one-time state is the protection. Answers a tiny page that reports to the
- * Settings tab that opened the popup and closes itself, or returns to Settings without a popup.
+ * Settings tab when the browser allows it, closes the popup, or returns to Settings when there is no popup.
  */
 export async function GET(req: Request) {
   const p = new URL(req.url).searchParams;
@@ -27,6 +27,10 @@ export async function GET(req: Request) {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WhatsApp</title>
 <style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;color:#0f172a}main{max-width:26rem;padding:1.5rem;text-align:center}a{color:#059669}</style></head>
 <body><main><p>${message}</p><p><a href="${back}">Back to Zeedra</a></p></main>
-<script>(function(){var d=${payload};try{if(window.opener&&!window.opener.closed){window.opener.postMessage(d,location.origin);window.close();return}}catch(e){}location.replace(${JSON.stringify(back)})})();</script></body></html>`;
+<script>(function(){var d=${payload};
+// Wasi's pages usually cut window.opener; the Settings tab then notices the change by itself.
+try{if(window.opener&&!window.opener.closed)window.opener.postMessage(d,location.origin)}catch(e){}
+// In the popup this closes it. A full-page visit (popup was blocked) can't be closed: go back to Settings.
+window.close();setTimeout(function(){location.replace(${JSON.stringify(back)})},400)})();</script></body></html>`;
   return new Response(html, { status: result.ok ? 200 : 400, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer" } });
 }

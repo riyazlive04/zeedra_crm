@@ -11,7 +11,7 @@ Zeedra Solar sends and receives WhatsApp through [Wasi](https://wasi.sirahagents
 3. **Webhook:** set automatically when connecting. Wasi posts signed events to `https://YOUR_DOMAIN/api/webhooks/wasi/{orgId}`.
 4. **Templates outside the 24-hour window.** Meta only lets you start a conversation with an *approved template*. Enter the approved template name on the Zeedra template (**Settings → WhatsApp templates**). Variables (`{{name}}`, `{{kw}}` …) are sent by name, so the approved template uses the same names.
 
-If the connection is cancelled or the Wasi plan is unpaid, sends fail with a clear reason and Settings shows **Reconnect WhatsApp** or **Pay now**. Companies that never connected still get a wa.me link for every message. Sending is paced at 4 messages a second per server instance (Wasi's limit is shared).
+If the connection is cancelled or the Wasi plan is unpaid, sends fail with a clear reason and Settings shows **Reconnect WhatsApp** or **Pay now**. Companies that never connected still get a wa.me link for every message. Sending is paced at 5 messages a second per company (Wasi's limit is 300 a minute per company). Disconnect in Settings also cancels the connection in Wasi.
 
 Inbound messages from unknown numbers create leads automatically (source = WhatsApp). Delivery and read receipts update message ticks.
 

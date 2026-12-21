@@ -11,7 +11,8 @@ export interface WaValue {
   metadata?: { phone_number_id?: string };
   contacts?: { profile?: { name?: string }; wa_id?: string }[];
   messages?: { id: string; from: string; type: string; text?: { body?: string }; button?: { text?: string }; interactive?: { button_reply?: { title?: string } } }[];
-  statuses?: { id: string; status: string; errors?: { title?: string }[] }[];
+  /** `id` = WhatsApp's wamid; `wasiId` = Wasi's message id (also known for sends Wasi queued, before any wamid). */
+  statuses?: { id?: string; wasiId?: string; status: string; errors?: { title?: string }[] }[];
 }
 
 const STATUS_MAP: Record<string, string> = { sent: "SENT", delivered: "DELIVERED", read: "READ", failed: "FAILED" };
@@ -22,10 +23,16 @@ export async function processWaChange(orgId: string, v: WaValue) {
   for (const s of v.statuses ?? []) {
     const status = STATUS_MAP[s.status];
     if (!status) continue;
-    const msg = await db.whatsAppMessage.findUnique({ where: { providerId: s.id } });
+    const msg =
+      (s.wasiId ? await db.whatsAppMessage.findFirst({ where: { organizationId: orgId, wasiMessageId: s.wasiId } }) : null) ??
+      (s.id ? await db.whatsAppMessage.findUnique({ where: { providerId: s.id } }) : null);
+    if (!msg || msg.organizationId !== orgId) continue;
+    const data: { providerId?: string; status?: string; error?: string | null } = {};
+    // A send Wasi queued gets its wamid with its first status.
+    if (s.id && !msg.providerId) data.providerId = s.id;
     // Receipts can arrive out of order — never downgrade READ to DELIVERED.
-    if (msg && msg.organizationId === orgId && (STATUS_RANK[status] ?? 0) > (STATUS_RANK[msg.status] ?? 0))
-      await db.whatsAppMessage.update({ where: { id: msg.id }, data: { status, error: s.errors?.[0]?.title ?? msg.error } });
+    if ((STATUS_RANK[status] ?? 0) > (STATUS_RANK[msg.status] ?? 0)) Object.assign(data, { status, error: s.errors?.[0]?.title ?? msg.error });
+    if (Object.keys(data).length) await db.whatsAppMessage.update({ where: { id: msg.id }, data });
   }
 
   for (const m of v.messages ?? []) {
@@ -60,7 +67,8 @@ const wasiReceived = z.object({
   message: z.object({ body: z.string().max(10_000).nullish(), interactive: z.unknown().optional() }).passthrough().nullish(),
 });
 const wasiStatus = z.object({
-  message_id: z.string().min(1).max(200),
+  message_id: z.string().min(1).max(200).nullish(),
+  wasi_message_id: z.string().min(1).max(200).nullish(),
   status: z.string().max(20),
   error: z.object({ message: z.string().max(1000).nullish() }).passthrough().nullish(),
 });
@@ -78,8 +86,8 @@ function tapped(i: unknown): string | undefined {
 export function fromWasi(event: "message.received" | "message.status", data: unknown): WaValue | null {
   if (event === "message.status") {
     const d = wasiStatus.safeParse(data);
-    if (!d.success) return null;
-    return { statuses: [{ id: d.data.message_id, status: d.data.status, errors: d.data.error?.message ? [{ title: d.data.error.message }] : undefined }] };
+    if (!d.success || !(d.data.message_id || d.data.wasi_message_id)) return null;
+    return { statuses: [{ id: d.data.message_id ?? undefined, wasiId: d.data.wasi_message_id ?? undefined, status: d.data.status, errors: d.data.error?.message ? [{ title: d.data.error.message }] : undefined }] };
   }
   const d = wasiReceived.safeParse(data);
   if (!d.success) return null;

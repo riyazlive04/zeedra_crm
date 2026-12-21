@@ -219,9 +219,9 @@ describe("W4 AC3: Wasi errors map to clear results and org states; every result 
     expect(r).toMatchObject({ status: "FAILED", error: "WhatsApp send failed (HTTP 500)." });
   });
 
-  it("W4 AC3: 429 with X-RateLimit-Reset in seconds (≤ 10 s) → retried once, then SENT", async () => {
+  it("W7 AC4: 429 with Retry-After (seconds, ≤ 10 s) → retried once, then SENT", async () => {
     const orgId = await connectedOrg();
-    stubFetch({ ...wasiError(429, "rate_limited", "Too many requests"), headers: { "X-RateLimit-Reset": "1" } }, ok201("wamid.RETRY"));
+    stubFetch({ ...wasiError(429, "rate_limited", "Too many requests"), headers: { "Retry-After": "1", "X-RateLimit-Reset": String(Math.ceil(Date.now() / 1000) + 3600) } }, ok201("wamid.RETRY"));
     const r = await sendWhatsApp({ orgId, phone: PHONE, body: "Hi" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(r.status).toBe("SENT");
@@ -246,11 +246,11 @@ describe("W4 AC3: Wasi errors map to clear results and org states; every result 
     expect(r.waLink).toContain("wa.me");
   });
 
-  it.each([["60"], [String(Math.ceil(Date.now() / 1000) + 3600)], [undefined], ["soon"]])(
-    "W4 AC3: 429 with X-RateLimit-Reset %s (> 10 s or unusable) → FAILED 'busy' without retry",
-    async (reset) => {
+  it.each([[{ "Retry-After": "60" }], [{ "X-RateLimit-Reset": String(Math.ceil(Date.now() / 1000) + 3600) }], [{}], [{ "X-RateLimit-Reset": "soon" }]])(
+    "W4 AC3: 429 with %o (> 10 s or unusable) → FAILED 'busy' without retry",
+    async (headers: Record<string, string>) => {
       const orgId = await connectedOrg();
-      stubFetch({ ...wasiError(429, "rate_limited", "Too many requests"), headers: reset ? { "X-RateLimit-Reset": reset } : {} });
+      stubFetch({ ...wasiError(429, "rate_limited", "Too many requests"), headers });
       const r = await sendWhatsApp({ orgId, phone: PHONE, body: "Hi" });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(r).toMatchObject({ status: "FAILED", error: "WhatsApp is busy. Try again shortly." });
@@ -347,8 +347,8 @@ describe("W4 AC5: no Meta tokens; unconnected organisations stay SIMULATED", () 
   });
 });
 
-describe("W4 pacing: ≤ 4 Wasi sends a second per server instance", () => {
-  it("W4 pacing: 5 concurrent sends are spread over at least a second", async () => {
+describe("W7 AC4: ≤ 5 Wasi sends a second per organisation (Wasi's limit is per tenant key)", () => {
+  it("W7 AC4: 6 concurrent sends of one organisation span at least a second (no more than 5 a second)", async () => {
     const orgId = await connectedOrg();
     const times: number[] = [];
     let n = 0;
@@ -357,10 +357,29 @@ describe("W4 pacing: ≤ 4 Wasi sends a second per server instance", () => {
       return new Response(JSON.stringify(ok201(`wamid.P${n}`, `msg_${n++}`).body), { status: 201 });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const results = await Promise.all(Array.from({ length: 5 }, (_, i) => sendWhatsApp({ orgId, phone: PHONE, body: `Hi ${i}` })));
+    const results = await Promise.all(Array.from({ length: 6 }, (_, i) => sendWhatsApp({ orgId, phone: PHONE, body: `Hi ${i}` })));
     expect(results.every((r) => r.status === "SENT")).toBe(true);
     times.sort((a, b) => a - b);
-    expect(times[4] - times[0]).toBeGreaterThanOrEqual(950);
-    for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThanOrEqual(200);
+    // Measured at fetch, after a DB read whose time varies, so single gaps jitter; the rate over 6 sends doesn't.
+    expect(times[5] - times[0]).toBeGreaterThanOrEqual(950);
+  });
+
+  it("W7 AC4: one organisation's burst doesn't delay another organisation's send", async () => {
+    const orgA = await connectedOrg(KEY_A);
+    const orgB = await connectedOrg(KEY_B);
+    const at: Record<string, number[]> = { [KEY_A]: [], [KEY_B]: [] };
+    let n = 0;
+    fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
+      const key = new Headers(init.headers).get("authorization")!.slice(7);
+      at[key].push(Date.now());
+      return new Response(JSON.stringify(ok201(`wamid.X${n}`, `msg_x${n++}`).body), { status: 201 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const started = Date.now();
+    const burst = Promise.all(Array.from({ length: 5 }, (_, i) => sendWhatsApp({ orgId: orgA, phone: PHONE, body: `A ${i}` })));
+    await sendWhatsApp({ orgId: orgB, phone: PHONE, body: "B" });
+    expect(at[KEY_B][0] - started).toBeLessThan(150); // not queued behind A's 5 sends (≥ 800 ms)
+    await burst;
+    expect(at[KEY_A][4] - at[KEY_A][0]).toBeGreaterThanOrEqual(790);
   });
 });

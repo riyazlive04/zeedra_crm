@@ -399,7 +399,7 @@ describe("W5 AC5: sync imports existing templates without duplicating them", () 
     await seedTemplate({ key: "welcome", name: "Welcome", body: "Hi {{name}}, welcome to {{company}}!" });
     await seedTemplate({ key: "gone", name: "Gone", wasiTemplateId: "tpl_gone", wasiStatus: "approved", metaTemplateName: "gone" });
     await seedTemplate({ key: "local_only", name: "Local" });
-    stubFetch(200, { templates: LIST });
+    stubFetch(200, LIST);
 
     const r = await sync();
     expect(r.status).toBe(200);
@@ -423,7 +423,7 @@ describe("W5 AC5: sync imports existing templates without duplicating them", () 
 
   it("W5 AC5: an imported name that clashes with a local key gets its own key", async () => {
     await seedTemplate({ key: "order_update", name: "Local order", language: "hi" });
-    stubFetch(200, { data: [LIST[2]] });
+    stubFetch(200, [LIST[2]]);
     expect((await sync()).json).toMatchObject({ imported: 1 });
     expect(await tpl({ key: "order_update_2" })).toMatchObject({ wasiTemplateId: "tpl_10" });
     expect((await tpl({ key: "order_update" })).wasiTemplateId).toBeNull();
@@ -471,7 +471,7 @@ describe("W5 review fixes", () => {
 
     it("W5 fix 1: after the token exchange, existing templates get their real status with the new key", async () => {
       await seedTemplate({});
-      stubRoutes({ "/api/partner/token": [200, TOKEN], "/api/v1/templates": [200, { templates: [{ id: "tpl_1", name: "site_visit", category: "Utility", language: "en_US", status: "approved", body: BODY }] }] });
+      stubRoutes({ "/api/partner/token": [200, TOKEN], "/api/v1/templates": [200, [{ id: "tpl_1", name: "site_visit", category: "Utility", language: "en_US", status: "approved", body: BODY }]] });
       expect(await connect()).toMatchObject({ ok: true });
       expect(paths()).toEqual(["https://wasi.test/api/partner/token", "https://wasi.test/api/v1/templates"]);
       expect((fetchMock.mock.calls[1][1] as RequestInit).headers).toMatchObject({ authorization: "Bearer wasi_live_NEW" });
@@ -513,44 +513,6 @@ describe("W5 review fixes", () => {
     });
   });
 
-  describe("W5 fix 3: paging; missing only when the list is complete", () => {
-    const item = (id: string, name: string) => ({ id, name, category: "Utility", language: "en_US", status: "approved", body: `Hi {{name}}, ${name} here.` });
-    beforeEach(async () => {
-      await seedTemplate({ key: "gone", metaTemplateName: "gone", wasiTemplateId: "tpl_gone", wasiStatus: "approved" });
-    });
-
-    it("W5 fix 3: follows next_cursor to the end, then marks unlisted templates missing", async () => {
-      stubRoutes({
-        "/api/v1/templates": [200, { templates: [item("a", "alpha")], next_cursor: "c2" }],
-        "/api/v1/templates?cursor=c2": [200, { templates: [item("b", "beta")], next_cursor: null }],
-      });
-      expect((await sync()).json).toMatchObject({ imported: 2, missing: 1 });
-      expect((await tpl({ key: "gone" })).wasiStatus).toBe("missing");
-    });
-
-    it("W5 fix 3: follows a same-host paging.next link", async () => {
-      stubRoutes({
-        "/api/v1/templates": [200, { data: [item("a", "alpha")], paging: { next: "https://wasi.test/api/v1/templates?after=X" } }],
-        "/api/v1/templates?after=X": [200, { data: [item("b", "beta")], paging: {} }],
-      });
-      expect((await sync()).json).toMatchObject({ imported: 2, missing: 1 });
-    });
-
-    it("W5 fix 3: an unusable, foreign or repeating next page: nothing is marked missing and the key never leaves Wasi", async () => {
-      stubRoutes({ "/api/v1/templates": [200, { templates: [item("a", "alpha")], has_more: true }] });
-      expect((await sync()).json).toMatchObject({ imported: 1, missing: 0 });
-
-      stubRoutes({ "/api/v1/templates": [200, { templates: [item("a", "alpha")], next: "https://evil.test/api/v1/templates?p=2" }] });
-      expect((await sync()).json).toMatchObject({ missing: 0 });
-      expect(paths().every((u) => u.startsWith("https://wasi.test/"))).toBe(true);
-
-      stubRoutes({ "/api/v1/templates": [200, { templates: [item("a", "alpha")], next: "/api/v1/templates" }] });
-      expect((await sync()).json).toMatchObject({ missing: 0 });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect((await tpl({ key: "gone" })).wasiStatus).toBe("approved");
-    });
-  });
-
   it("W5 fix 4: deleting a submitted template while WhatsApp needs attention is refused (409) and nothing is deleted", async () => {
     const t = await seedTemplate({ wasiTemplateId: "tpl_1", wasiStatus: "approved", metaTemplateName: "site_visit" });
     const local = await seedTemplate({ key: "draft_only" });
@@ -585,7 +547,7 @@ describe("W5 review fixes", () => {
 
     it("W5 fix 5: a local draft with the same name but other text is kept; Wasi's comes in under its own key", async () => {
       await seedTemplate({ key: "welcome", name: "Welcome", body: "My new draft text for {{name}}." });
-      stubFetch(200, { templates: [{ id: "tpl_9", name: "welcome", category: "Utility", language: "en_US", status: "approved", body: "Hi {{name}}, welcome!" }] });
+      stubFetch(200, [{ id: "tpl_9", name: "welcome", category: "Utility", language: "en_US", status: "approved", body: "Hi {{name}}, welcome!" }]);
       expect((await sync()).json).toMatchObject({ linked: 0, imported: 1 });
       expect(await tpl({ key: "welcome" })).toMatchObject({ body: "My new draft text for {{name}}.", wasiTemplateId: null, wasiStatus: null });
       expect(await tpl({ key: "welcome_2" })).toMatchObject({ body: "Hi {{name}}, welcome!", wasiTemplateId: "tpl_9", wasiStatus: "approved" });

@@ -90,3 +90,12 @@ _(one entry per feature commit)_
 - Retired the CRM's own Lead Ads: Page connect/sync/disconnect, `/api/webhooks/meta-leads`, the Graph client and the Page token columns. `MetaLead` history kept.
 - Settings: "Facebook & Instagram leads" card links to Wasi to connect Pages.
 - Fix: leads are read tolerantly, so only one with no id is refused. They are claimed under the Wasi id, and Meta's leadgen id is checked too. The cron catch-up runs last, with a 200 s deadline.
+
+## W7 wasi-contract-fixes (2026-12-21)
+- Disconnect cancels the key at Wasi (`/api/partner/revoke`) before wiping it.
+- Queued sends get delivery ticks (matched on `wasi_message_id`).
+- Template status is matched by Meta's template id.
+- Pacing is per company (5/s), and a 429 honours `Retry-After`.
+- The connect popup works although Wasi cuts `window.opener`: the Settings tab polls and the popup closes itself.
+- Leads catch-up recovers from a rejected cursor.
+- Handover replaced by Wasi's updated version; Wasi's answers are added to build-docs.

@@ -76,10 +76,16 @@ const fakeWasi = vi.fn(async (input: string | URL | Request, init: RequestInit =
     if (b.secret !== ENV.WASI_PARTNER_SECRET) return json({ error: "invalid_client" }, 401);
     return json({ clientId: "cl_e2e", apiKey: API_KEY, webhookSecret: WEBHOOK_SECRET, phoneNumber: "+91 98400 00000", displayName: "Sun Solar", qualityRating: "GREEN" });
   }
+  if (method === "POST" && url.pathname === "/api/partner/revoke") {
+    const b = JSON.parse(body) as Record<string, string>;
+    if (b.partner !== "zeedra" || b.secret !== ENV.WASI_PARTNER_SECRET) return json({ error: "invalid_client" }, 401);
+    if (b.api_key === API_KEY) wasi.keyCancelled = true;
+    return json({ ok: true }); // also when already revoked (answers §3 #4)
+  }
   if (!url.pathname.startsWith("/api/v1/")) return json({ error: { code: "not_found", message: "no route" } }, 404);
   if (wasi.keyCancelled || headers.authorization !== `Bearer ${API_KEY}`) return json({ error: { code: "unauthorized", message: "API key revoked" } }, 401);
   if (method === "GET" && url.pathname === "/api/v1/account") return json({ client_id: "cl_e2e", connected: true, display_name: "Sun Solar", quality_rating: "GREEN" });
-  if (method === "GET" && url.pathname === "/api/v1/templates") return json({ templates: [TEMPLATE] });
+  if (method === "GET" && url.pathname === "/api/v1/templates") return json([TEMPLATE]);
   if (method === "POST" && url.pathname === "/api/v1/messages") {
     wasi.sent++;
     return json({ id: `msg_${wasi.sent}`, chat_id: "chat_1", direction: "out", status: "sent", meta_message_id: `wamid.OUT${wasi.sent}`, sent_at: new Date().toISOString() }, 201);
@@ -315,10 +321,14 @@ describe("Wasi end to end: one tenant from Connect to Disconnect", () => {
     expect((await db.whatsAppMessage.findUniqueOrThrow({ where: { id: out.id } })).status).toBe("FAILED");
   });
 
-  it("E2E 8: disconnect wipes the credentials; a webhook for this org then gets 404", async () => {
+  it("E2E 8: disconnect revokes the key at Wasi, wipes the credentials; a webhook for this org then gets 404", async () => {
     as("OWNER", ownerId);
     const res = await disconnectRoute(apiReq("/api/whatsapp/disconnect", "POST"), ctx);
     expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, revoked: true });
+    const revoke = v1(wasi.requests, "POST", "/api/partner/revoke");
+    expect(revoke).toHaveLength(1);
+    expect(JSON.parse(revoke[0].body)).toEqual({ partner: "zeedra", secret: ENV.WASI_PARTNER_SECRET, api_key: API_KEY });
     const o = await org();
     for (const k of ["wasiClientId", "wasiApiKeyEnc", "wasiWebhookSecretEnc", "wasiPhoneNumber", "wasiStatus", "wasiConnectedAt"] as const) expect(o[k]).toBeNull();
 
@@ -327,16 +337,17 @@ describe("Wasi end to end: one tenant from Connect to Disconnect", () => {
     expect(await db.whatsAppMessage.findUnique({ where: { providerId: "wamid.IN9" } })).toBeNull();
   });
 
-  it("E2E secrets: the partner secret only in the token exchange body; the tenant key only in Authorization headers; neither in any log", () => {
+  it("E2E secrets: the partner secret only in the token exchange and revoke bodies; the tenant key only in Authorization headers and the revoke body; neither in any log", () => {
     expect(wasi.requests.length).toBeGreaterThan(0);
     for (const r of wasi.requests) {
-      const isToken = r.method === "POST" && r.path === "/api/partner/token";
+      const isRevoke = r.method === "POST" && r.path === "/api/partner/revoke";
+      const isToken = isRevoke || (r.method === "POST" && r.path === "/api/partner/token");
       const { authorization, ...otherHeaders } = r.headers;
       expect(r.url).not.toContain(ENV.WASI_PARTNER_SECRET);
       expect(JSON.stringify(r.headers)).not.toContain(ENV.WASI_PARTNER_SECRET);
       if (!isToken) expect(r.body).not.toContain(ENV.WASI_PARTNER_SECRET);
       expect(r.url).not.toContain(API_KEY);
-      expect(r.body).not.toContain(API_KEY);
+      if (!isRevoke) expect(r.body).not.toContain(API_KEY);
       expect(JSON.stringify(otherHeaders)).not.toContain(API_KEY);
       if (r.path.startsWith("/api/v1/")) expect(authorization).toBe(`Bearer ${API_KEY}`);
       else expect(authorization).toBeUndefined();

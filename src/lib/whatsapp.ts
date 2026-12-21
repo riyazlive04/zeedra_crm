@@ -25,22 +25,24 @@ const BUSY = "WhatsApp is busy. Try again shortly.";
 const UNREACHABLE = "The WhatsApp service could not be reached.";
 const MAX_RETRY_WAIT_MS = 10_000;
 
-// Wasi allows 300 requests/min per IP, shared by every tenant: at most 4 sends a second.
-// Module-level, so the limit holds per server instance, not across instances.
-const PACE_MS = 250;
-let nextSlot = 0;
-function paceSlot(): Promise<void> {
+// Wasi allows 300 requests/min per tenant key (answers §2.2): at most 5 sends a second per organisation,
+// so one tenant's broadcast never slows another. Per server instance, not across instances.
+const PACE_MS = 200;
+const nextSlot = new Map<string, number>();
+function paceSlot(orgId: string): Promise<void> {
   const now = Date.now();
-  const at = Math.max(now, nextSlot);
-  nextSlot = at + PACE_MS;
+  const at = Math.max(now, nextSlot.get(orgId) ?? 0);
+  nextSlot.set(orgId, at + PACE_MS);
   return at > now ? new Promise((r) => setTimeout(r, at - now)) : Promise.resolve();
 }
 
-/** X-RateLimit-Reset (format undocumented): epoch seconds when > 1e9, otherwise seconds to wait. Null when unusable. */
-function resetWaitMs(header: string | null): number | null {
-  const n = Number(header);
-  if (header === null || header.trim() === "" || !Number.isFinite(n) || n < 0) return null;
-  return Math.max(0, n > 1e9 ? n * 1000 - Date.now() : n * 1000);
+/** How long a 429 asks us to wait: Retry-After (seconds), else X-RateLimit-Reset (epoch seconds). Null when unusable. */
+function resetWaitMs(headers: Headers): number | null {
+  const num = (h: string | null) => (h !== null && h.trim() !== "" && Number.isFinite(Number(h)) && Number(h) >= 0 ? Number(h) : null);
+  const after = num(headers.get("retry-after"));
+  if (after !== null) return after * 1000;
+  const reset = num(headers.get("x-ratelimit-reset"));
+  return reset === null ? null : Math.max(0, reset * 1000 - Date.now());
 }
 
 type OrgFlag = "reconnect_needed" | "payment_needed";
@@ -56,7 +58,7 @@ const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 /** POST /api/v1/messages with the tenant's own key (handover §6). Never resends a message Wasi accepted. */
 async function sendViaWasi(orgId: string, payload: object): Promise<Outcome> {
   for (let attempt = 0; ; attempt++) {
-    await paceSlot();
+    await paceSlot(orgId);
     let r: Awaited<ReturnType<typeof wasiRequest>>;
     try {
       r = await wasiRequest(orgId, "POST", "/api/v1/messages", payload);
@@ -71,7 +73,7 @@ async function sendViaWasi(orgId: string, payload: object): Promise<Outcome> {
       return { status: queued ? "QUEUED" : "SENT", providerId: str(data.meta_message_id), wasiMessageId: str(data.id) };
     }
     if (r.status === 429) {
-      const wait = resetWaitMs(r.headers.get("x-ratelimit-reset"));
+      const wait = resetWaitMs(r.headers);
       if (attempt === 0 && wait !== null && wait <= MAX_RETRY_WAIT_MS) {
         await new Promise((res) => setTimeout(res, wait));
         continue;

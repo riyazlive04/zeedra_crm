@@ -23,9 +23,10 @@ function validSignature(secret: string, raw: string, header: string | null) {
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
-/** Wasi's at-least-once delivery: same event + message (+ status for receipts); otherwise the exact body. */
+/** Wasi's at-least-once delivery: same event + message (Wasi's id, else the wamid; + status for receipts); otherwise the exact body. */
 function eventKey(orgId: string, event: string, data: Record<string, unknown>, raw: string) {
-  const id = typeof data.message_id === "string" ? `${data.message_id}:${typeof data.status === "string" ? data.status : ""}` : null;
+  const msgId = typeof data.wasi_message_id === "string" ? data.wasi_message_id : typeof data.message_id === "string" ? data.message_id : null;
+  const id = msgId ? `${msgId}:${typeof data.status === "string" ? data.status : ""}` : null;
   return sha256(`${orgId}|${event}|${id ?? sha256(raw)}`);
 }
 

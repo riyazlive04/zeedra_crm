@@ -12,7 +12,6 @@ import { audit } from "./activity";
 const STATE_TTL_MS = 15 * 60_000;
 const base = () => (process.env.WASI_URL || "https://wasi.sirahagents.com").replace(/\/+$/, "");
 const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
-export const wasiOrigin = () => new URL(base()).origin;
 
 export const wasiConnectConfigured = () => Boolean(process.env.WASI_PARTNER_SECRET && process.env.WASI_REDIRECT_URI && process.env.APP_URL && secretBoxConfigured());
 
@@ -120,13 +119,33 @@ export async function completeConnect(params: { state: string | null; code: stri
   return { ok: true, phoneNumber: t.data.phoneNumber ?? null };
 }
 
-/** Forgets the tenant's Wasi credentials. Wasi has no revoke call yet: the tenant also disconnects in Wasi. */
-export async function disconnect(orgId: string, userId: string) {
+/** Cancels the tenant's key at Wasi, then forgets the stored credentials. */
+export async function disconnect(orgId: string, userId: string): Promise<{ revoked: boolean }> {
+  // Cancel the key at Wasi first (answers §3 #4); Wasi then also removes Zeedra's webhook from the account.
+  // If Wasi can't be reached we still forget the key and tell the admin to disconnect in Wasi too.
+  const org = await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { wasiApiKeyEnc: true } });
+  let revoked = !org.wasiApiKeyEnc;
+  if (org.wasiApiKeyEnc && process.env.WASI_PARTNER_SECRET) {
+    try {
+      const res = await fetch(`${base()}/api/partner/revoke`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ partner: process.env.WASI_PARTNER_ID || "zeedra", secret: process.env.WASI_PARTNER_SECRET, api_key: open(org.wasiApiKeyEnc) }),
+        redirect: "error",
+        signal: AbortSignal.timeout(15_000),
+      });
+      revoked = res.ok;
+      if (!res.ok) console.error("[wasi] revoke refused", res.status);
+    } catch (e) {
+      console.error("[wasi] revoke failed", e instanceof Error ? e.name : "error");
+    }
+  }
   await db.organization.update({
     where: { id: orgId },
     data: { wasiClientId: null, wasiApiKeyEnc: null, wasiWebhookSecretEnc: null, wasiPhoneNumber: null, wasiDisplayName: null, wasiQualityRating: null, wasiStatus: null, wasiConnectedAt: null, wasiAccountNotice: null, wasiAccountNoticeAt: null, wasiLeadsCursor: null },
   });
-  await audit({ orgId, userId, action: "disconnect", entity: "whatsapp" });
+  await audit({ orgId, userId, action: "disconnect", entity: "whatsapp", meta: { revoked } });
+  return { revoked };
 }
 
 /** The tenant has no stored key, or it can't be decrypted (DATA_ENCRYPTION_KEY changed): only reconnecting fixes it. */

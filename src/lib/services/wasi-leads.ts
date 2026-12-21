@@ -169,10 +169,12 @@ export interface LeadImportSummary {
  * Catch-up: pages GET /api/v1/leads from the stored cursor until Wasi's next_since is null. The last
  * non-null next_since is kept (null would restart from the oldest lead), saved after every page, so a
  * failure part-way resumes there. 401/402 flip the org's Wasi status; network trouble keeps everything.
+ * A stored cursor Wasi rejects (400) restarts once from the oldest lead; de-duplication makes that safe (answers §2.6).
  */
 export async function importWasiLeads(orgId: string, deadline = Infinity): Promise<LeadImportSummary> {
   const org = await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { wasiLeadsCursor: true } });
   let cursor = org.wasiLeadsCursor;
+  let restarted = false;
   const s: LeadImportSummary = { fetched: 0, created: 0, duplicate: 0, skipped: 0, error: null };
   const flag = async (status: "reconnect_needed" | "payment_needed") => {
     await db.organization.update({ where: { id: orgId }, data: { wasiStatus: status } });
@@ -198,6 +200,13 @@ export async function importWasiLeads(orgId: string, deadline = Infinity): Promi
     if (flagged) {
       await flag(flagged);
       break;
+    }
+    if (r.status === 400 && cursor && !restarted) {
+      console.error("[wasi] stored leads cursor rejected; restarting from the oldest lead", orgId);
+      restarted = true;
+      cursor = null;
+      await db.organization.update({ where: { id: orgId }, data: { wasiLeadsCursor: null } });
+      continue;
     }
     if (r.status === 403) {
       s.error = "not_enabled"; // Lead forms not switched on for this Wasi account (social_not_enabled)

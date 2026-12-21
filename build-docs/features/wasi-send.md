@@ -51,3 +51,5 @@ Every WhatsApp the CRM sends (manual, automations, nurture, broadcasts, quotatio
 - Removed: `sendViaGraph`, `verifyMetaSignature`, `/api/webhooks/whatsapp`, the Settings manual form and `whatsapp` PATCH branch, `phoneNumberId`/`businessId` in `WhatsAppView`, `Organization.waPhoneNumberId/waAccessToken/waBusinessId` (migration `20261221030000_wasi_send`), `WHATSAPP_VERIFY_TOKEN`/`WHATSAPP_APP_SECRET` in `.env.example`, CI and docs.
 - **Changed from the design:** 401/402 show Zeedra's own reconnect / payment text, not Wasi's message (same text as the no-call path).
 - **Known limits:** a QUEUED (202) message has no wamid, so status webhooks can't update it until Wasi documents the id it reports. A timeout after Wasi accepted a send is shown as FAILED (a manual resend could duplicate).
+
+- **Superseded by W7 (2026-12-21):** pacing is per organisation (5/s), because Wasi now limits per tenant key; the 429 wait uses `Retry-After`, else `X-RateLimit-Reset` (epoch). See [wasi-contract-fixes](wasi-contract-fixes.md).

@@ -623,6 +623,7 @@ model MessageTemplate {
   category         String   @default("UTILITY") // UTILITY | MARKETING
   metaTemplateName String? // name submitted to WhatsApp through Wasi (W5); defaults to the key
   wasiTemplateId   String? // Wasi's template id once submitted
+  metaTemplateId   String? // Meta's template id (Wasi's meta_template_id); status webhooks carry it
   wasiStatus       String? // pending | approved | rejected | paused | disabled | missing; null = not submitted
   rejectionReason  String? // Meta's reason when rejected (status webhook)
   language         String   @default("en")
@@ -683,6 +684,7 @@ model WhatsAppMessage {
   @@index([organizationId, phone])
   @@index([flowId, flowNodeId])
   @@index([broadcastId])
+  @@index([organizationId, wasiMessageId])
 }
 
 // ─── Automations ─────────────────────────────────────────────────────────

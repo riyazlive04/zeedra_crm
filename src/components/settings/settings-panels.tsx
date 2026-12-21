@@ -969,8 +969,8 @@ const WA_RESULT: Record<string, string> = {
 function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView; configured: boolean; result?: string }) {
   const router = useRouter();
   const toast = useToast();
-  const { save, busy } = useSaver();
-  const [connecting, setConnecting] = useState(false);
+  const [connecting, setConnecting] = useState<null | (() => void)>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
   const w = whatsapp.wasi;
 
   // Ask Wasi for the current number name, quality and status (a cancelled key or unpaid plan shows here).
@@ -986,35 +986,65 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function connect() {
-    setConnecting(true);
+  // Wasi's signup page cuts window.opener (Meta needs that), so the popup usually can't tell this tab it finished,
+  // and popup.closed can't be trusted either. This tab therefore watches the connection itself: every 3 s and on
+  // focus, for up to 10 minutes. A postMessage from the callback, when the browser allows it, finishes sooner.
+  function connect() {
+    const baseline = w?.connectedAt ?? null;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
+      clearInterval(timer);
+      window.removeEventListener("message", onMessage);
+      window.removeEventListener("focus", check);
+      setConnecting(null);
+    };
+    const finish = (ok: boolean, message: string) => {
+      stop();
+      (ok ? toast.success : toast.error)(message);
+      router.refresh();
+    };
+    const check = () =>
+      api<WhatsAppView>("/api/whatsapp/status")
+        .then((v) => v.wasi && v.wasi.connectedAt !== baseline && finish(true, "WhatsApp is connected."))
+        .catch(() => {});
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin === window.location.origin && e.data?.type === "wasi-connect") finish(Boolean(e.data.ok), String(e.data.message ?? ""));
+    };
+    setConnecting(() => stop);
+    api<{ url: string }>("/api/whatsapp/connect", { method: "POST" })
+      .then(({ url }) => {
+        if (!window.open(url, "wasi-connect", "width=520,height=760")) {
+          window.location.href = url; // popup blocked: do it in this tab, the callback returns to Settings
+          return;
+        }
+        window.addEventListener("message", onMessage);
+        window.addEventListener("focus", check);
+        const started = Date.now();
+        timer = setInterval(() => (Date.now() - started > 10 * 60_000 ? stop() : check()), 3000);
+      })
+      .catch((e) => {
+        stop();
+        toast.error("Could not start the connection", e instanceof Error ? e.message : undefined);
+      });
+  }
+
+  async function disconnectWhatsApp() {
+    if (!confirm("Disconnect WhatsApp? Zeedra will stop sending and receiving WhatsApp messages.")) return;
+    setDisconnecting(true);
     try {
-      const { url } = await api<{ url: string }>("/api/whatsapp/connect", { method: "POST" });
-      const popup = window.open(url, "wasi-connect", "width=520,height=760");
-      if (!popup) {
-        window.location.href = url; // popup blocked: do it in this tab, the callback returns here
-        return;
-      }
-      const done = (ok?: boolean, message?: string) => {
-        window.removeEventListener("message", onMessage);
-        clearInterval(timer);
-        setConnecting(false);
-        if (message) (ok ? toast.success : toast.error)(message);
-        router.refresh();
-      };
-      const onMessage = (e: MessageEvent) => {
-        if (e.origin === window.location.origin && e.data?.type === "wasi-connect") done(Boolean(e.data.ok), String(e.data.message ?? ""));
-      };
-      window.addEventListener("message", onMessage);
-      const timer = setInterval(() => popup.closed && done(), 800);
+      const r = await api<{ revoked: boolean }>("/api/whatsapp/disconnect", { method: "POST" });
+      if (r.revoked) toast.success("WhatsApp disconnected");
+      else toast.error("Disconnected in Zeedra", "The WhatsApp service couldn't be reached. To end it fully, also disconnect Zeedra in your WhatsApp service account.");
+      router.refresh();
     } catch (e) {
-      setConnecting(false);
-      toast.error("Could not start the connection", e instanceof Error ? e.message : undefined);
+      toast.error("Could not disconnect", e instanceof Error ? e.message : undefined);
+    } finally {
+      setDisconnecting(false);
     }
   }
 
   const connectButton = (label: string) => (
-    <Button variant="primary" loading={connecting} disabled={!configured} onClick={connect}>
+    <Button variant="primary" loading={Boolean(connecting)} disabled={!configured} onClick={connect}>
       {label}
     </Button>
   );
@@ -1037,6 +1067,14 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
           <div role="status" className={clsx("rounded-xl px-4 py-3", result === "connected" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800")}>
             {WA_RESULT[result]}
           </div>
+        )}
+        {connecting && (
+          <p role="status" className="rounded-lg bg-sky-50 px-4 py-3 text-sky-800">
+            Finish connecting in the WhatsApp window. This page updates by itself.{" "}
+            <button type="button" className="font-medium underline" onClick={connecting}>
+              Stop waiting
+            </button>
+          </p>
         )}
         {w ? (
           <>
@@ -1082,11 +1120,8 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
               <Button
                 variant="danger"
                 size="sm"
-                loading={busy}
-                onClick={() =>
-                  confirm("Disconnect WhatsApp? Zeedra will stop sending and receiving WhatsApp. To end it fully, also disconnect Zeedra in your WhatsApp service account.") &&
-                  save(undefined, "WhatsApp disconnected", "/api/whatsapp/disconnect", "POST")
-                }
+                loading={disconnecting}
+                onClick={disconnectWhatsApp}
               >
                 Disconnect
               </Button>

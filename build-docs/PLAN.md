@@ -1,6 +1,6 @@
 # PLAN: Zeedra on Wasi (WhatsApp and Facebook leads)
 
-Status: **approved** (2026-12-21). W1–W6 built, reviewed, merged and covered by an end-to-end test (2026-12-21). Replaces the "WASI Tech Provider service" plan; see MEMORY.
+Status: **approved** (2026-12-21). W1–W7 built and tested (2026-12-21); W8 next. Replaces the "WASI Tech Provider service" plan; see MEMORY.
 
 ## Goal and scope
 Each Zeedra tenant uses WhatsApp and Facebook Lead Ads through **Wasi** (`https://wasi.sirahagents.com`), the existing live gateway, without ever leaving Zeedra. Spec: `build-docs/wasi-handover.md` plus Wasi's `/developers` API reference.
@@ -33,9 +33,11 @@ Each Zeedra tenant uses WhatsApp and Facebook Lead Ads through **Wasi** (`https:
 | W4 | Send through Wasi (text, template, buttons; error states) | [wasi-send](features/wasi-send.md) |
 | W5 | Templates through Wasi (create, edit, delete, status) | [wasi-templates](features/wasi-templates.md) |
 | W6 | Facebook leads through Wasi; retire the CRM's own Lead Ads | [wasi-leads](features/wasi-leads.md) |
+| W7 | Align with Wasi's verified answers: revoke on disconnect, ticks for queued sends, template id match, per-tenant pacing, popup fix, leads recovery | [wasi-contract-fixes](features/wasi-contract-fixes.md) |
+| W8 | Customer photos, voice notes and documents from Wasi | [wasi-media](features/wasi-media.md) |
 
 ## Build order
-- **Order:** W1 → W2 → W3 → W4 → W5 → W6.
+- **Order:** W1 → W2 → W3 → W4 → W5 → W6 → W7 → W8. W7/W8 approved 2026-12-21 after Wasi's answers (`build-docs/wasi-answers-2026-12-21.md`); W8 stores files in Postgres (10 MB cap).
 - **W2** is built against the handover's current flow, behind one function, so Wasi's automatic flow can replace it later without touching the rest.
 - **Paste-a-token mode is removed in W4** (user decision 2026-12-21): the send path, the Settings form, `/api/webhooks/whatsapp`, the `waAccessToken`, `waPhoneNumberId` and `waBusinessId` fields, and the `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_APP_SECRET` settings. Unconnected organisations keep the simulated mode with a wa.me link.
 - **Each feature:** design doc → implement → tests → regression → docs → commit.
