@@ -122,3 +122,5 @@
 - `tests/meta-leads.test.ts` kept unchanged: it covers `mapMetaFields`, which W6 reuses.
 - `tests/wasi-webhook.test.ts` AC5: `lead.received` removed from the "acknowledged, not recorded" list. The test was wrong after W6, which handles that event; W6's AC1 tests cover it.
 - CRM 234/234 (17 files). `tsc` clean. `next build` passes.
+- Review fixes (2026-12-21). `tests/wasi-leads.test.ts` now has 25 tests and new `tests/wasi-leads-cron.test.ts` has 1. Added: a `leadgen_id` matching a pre-W6 row is not re-imported; the `wasi:<id>` key; webhook and catch-up copies make one row, with `leadgen_id` given to only one copy, in both orders; numeric ids, epoch `created_time`, answers as a list; id with unreadable fields → stored with reason, 200; catch-up item without an id is skipped and the cursor moves on; deadline stops after the first page and the next run resumes; the scheduler defers orgs after the deadline; cron order automations → nurture → purge → leads, with a deadline about 200 s out. The AC1 key assertion now expects `wasi:<id>` (key changed by review item 3).
+- CRM 244/244 (18 files). `tsc` clean. `next build` passes.

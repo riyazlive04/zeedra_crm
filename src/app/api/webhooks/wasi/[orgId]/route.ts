@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { open } from "@/lib/secret-box";
 import { fromWasi, processWaChange } from "@/lib/whatsapp-inbound";
 import { applyTemplateStatus } from "@/lib/wasi-templates";
-import { ingestWasiLead, wasiLeadSchema } from "@/lib/services/wasi-leads";
+import { ingestWasiLead, parseWasiLead } from "@/lib/services/wasi-leads";
 
 export const dynamic = "force-dynamic";
 
@@ -80,12 +80,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
         await applyTemplateStatus(orgId, data);
         break;
       case "lead.received": {
-        const lead = wasiLeadSchema.safeParse(data.lead);
-        if (!lead.success) {
+        // Documented as data.lead; a lead sent as data itself is accepted too. Only a lead without an id is refused.
+        const lead = parseWasiLead(data.lead ?? data);
+        if (!lead) {
           console.error("[wasi] malformed event", event, orgId);
           return json(400, { error: "Malformed event data" });
         }
-        await ingestWasiLead(orgId, lead.data);
+        await ingestWasiLead(orgId, lead);
         break;
       }
       default:

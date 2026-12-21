@@ -94,7 +94,7 @@ describe("W6 AC1: lead.received creates one lead with the mapped fields; a repla
     expect(res.status).toBe(200);
     const lead = await db.lead.findFirstOrThrow({ where: { organizationId: orgId } });
     expect(lead).toMatchObject({ name: "Asha Kumar 1", phone: "919876543201", email: "asha1@example.com", city: "Vellore", monthlyBill: 2500, source: "FACEBOOK", campaign: "Winter" });
-    expect(await db.metaLead.findFirstOrThrow({ where: { organizationId: orgId } })).toMatchObject({ leadgenId: "123456789012341", leadId: lead.id, error: null, platform: "fb", formName: "Rooftop solar enquiry" });
+    expect(await db.metaLead.findFirstOrThrow({ where: { organizationId: orgId } })).toMatchObject({ leadgenId: `wasi:${wasiLead(1).id}`, leadId: lead.id, error: null, platform: "fb", formName: "Rooftop solar enquiry" });
     const act = await db.activity.findFirstOrThrow({ where: { leadId: lead.id, title: { startsWith: "Facebook lead form" } } });
     expect(act.body).toContain("Best time to call: evening");
     expect(fetchMock).not.toHaveBeenCalled(); // the webhook carries the whole lead
@@ -134,6 +134,47 @@ describe("W6 AC1: lead.received creates one lead with the mapped fields; a repla
     expect(await db.metaLead.count()).toBe(0);
     expect((await deliver(leadEvent(wasiLead(4)))).status).toBe(200);
     expect(await db.lead.count()).toBe(1);
+  });
+
+  it("W6 AC1: a leadgen_id already recorded by the pre-W6 Lead Ads integration is not imported again", async () => {
+    await db.metaLead.create({ data: { organizationId: orgId, leadgenId: "123456789012341", pageId: "104512345678901", submittedAt: new Date(), fields: [] } });
+    expect((await deliver(leadEvent(wasiLead(1)))).status).toBe(200);
+    expect(await db.lead.count()).toBe(0);
+    expect(await db.metaLead.count()).toBe(1);
+  });
+
+  it("W6 AC1: a lead without a leadgen_id is recorded under wasi:<id>", async () => {
+    await deliver(leadEvent(wasiLead(1, { leadgen_id: null })));
+    expect(await db.metaLead.findFirstOrThrow({ where: { organizationId: orgId } })).toMatchObject({ leadgenId: `wasi:${wasiLead(1).id}` });
+    expect(await db.lead.count()).toBe(1);
+  });
+
+  it("W6 AC1: undocumented shapes are read: numeric ids, epoch created_time, answers as a field list", async () => {
+    const res = await deliver(leadEvent(wasiLead(1, { id: 987654, leadgen_id: 1234, created_time: 1765360800, name: null, phone: null, answers: [{ name: "full_name", values: ["Kavya R"] }, { name: "phone_number", values: ["9840012399"] }, { name: "city", value: "Salem" }] })));
+    expect(res.status).toBe(200);
+    expect(await db.lead.findFirstOrThrow({ where: { organizationId: orgId } })).toMatchObject({ name: "Kavya R", phone: "919840012399", city: "Salem" });
+    const row = await db.metaLead.findFirstOrThrow({ where: { organizationId: orgId } });
+    expect(row).toMatchObject({ leadgenId: "wasi:987654" });
+    expect(row.submittedAt.toISOString()).toBe("2025-12-10T10:00:00.000Z");
+  });
+
+  it("W6 AC1: a lead with an id but unreadable fields is recorded with the reason and answered 200", async () => {
+    const res = await deliver(leadEvent({ id: "odd-1", phone: { n: 1 }, name: ["x"], answers: "garbage", created_time: { t: 1 } }));
+    expect(res.status).toBe(200);
+    expect(await db.metaLead.findFirstOrThrow({ where: { organizationId: orgId } })).toMatchObject({ leadgenId: "wasi:odd-1", leadId: null, error: "No valid phone number in the form" });
+  });
+});
+
+describe("W6 AC1: the webhook copy and the catch-up copy of one submission make one row", () => {
+  it.each([
+    ["webhook without leadgen_id, then catch-up with it", { leadgen_id: null }, {}],
+    ["webhook with leadgen_id, then catch-up without it", {}, { leadgen_id: null }],
+  ])("W6 AC1: %s", async (_label, hook, page) => {
+    await deliver(leadEvent(wasiLead(1, hook)));
+    servePages({ "": { leads: [wasiLead(1, page)], next_since: null } });
+    expect(await importWasiLeads(orgId)).toMatchObject({ fetched: 1, created: 0, duplicate: 0 });
+    expect(await db.metaLead.count()).toBe(1);
+    expect(await db.activity.count({ where: { title: { startsWith: "Facebook lead form" } } })).toBe(1);
   });
 });
 
@@ -201,12 +242,33 @@ describe("W6 AC2: backfill pages through next_since until null and stores the cu
     expect(await org()).toMatchObject({ wasiStatus: "connected", wasiLeadsCursor: null });
   });
 
+  it("W6 AC2: a catch-up item without an id is skipped, the rest are imported and the cursor moves on", async () => {
+    servePages({ "": { leads: [{ name: "no id", phone: "9840000000" }, wasiLead(1), { id: 77, answers: { phone_number: "9840000077", full_name: "Numeric Id" } }], next_since: "c1" }, c1: { leads: [], next_since: null } });
+    expect(await importWasiLeads(orgId)).toMatchObject({ fetched: 2, created: 2, error: null });
+    expect((await org()).wasiLeadsCursor).toBe("c1");
+    expect(await db.metaLead.count()).toBe(2);
+  });
+
+  it("W6 AC2: past the deadline, an org stops after its first page and the next run resumes from the cursor", async () => {
+    servePages({ "": { leads: [wasiLead(1)], next_since: "c1" }, c1: { leads: [wasiLead(2)], next_since: null } });
+    expect(await importWasiLeads(orgId, Date.now() - 1)).toMatchObject({ created: 1, error: null });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await org()).wasiLeadsCursor).toBe("c1");
+    expect((await importWasiLeads(orgId)).created).toBe(1);
+  });
+
+  it("W6 AC2: the scheduler starts no org after the deadline", async () => {
+    await newOrg({ wasiStatus: "connected", wasiApiKeyEnc: seal(API_KEY) });
+    expect(await importAllWasiLeads(Date.now() - 1)).toEqual({ wasiLeadOrgs: 2, wasiLeadsCreated: 0, wasiLeadsFailed: 0, wasiLeadsDeferred: 2 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("W6 AC2: the scheduler imports for connected orgs only, and one failing org doesn't stop the others", async () => {
     const other = await newOrg({ wasiStatus: "connected", wasiApiKeyEnc: "not-decryptable" });
     await newOrg({ wasiStatus: "reconnect_needed", wasiApiKeyEnc: seal(API_KEY) });
     servePages({ "": { leads: [wasiLead(1)], next_since: null } });
     const r = await importAllWasiLeads();
-    expect(r).toEqual({ wasiLeadOrgs: 2, wasiLeadsCreated: 1, wasiLeadsFailed: 1 });
+    expect(r).toEqual({ wasiLeadOrgs: 2, wasiLeadsCreated: 1, wasiLeadsFailed: 1, wasiLeadsDeferred: 0 });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect((await db.organization.findUniqueOrThrow({ where: { id: other } })).wasiStatus).toBe("reconnect_needed");
   });

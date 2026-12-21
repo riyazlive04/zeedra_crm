@@ -88,3 +88,4 @@ _(one entry per feature commit)_
 - Facebook & Instagram lead forms come through Wasi: `lead.received` webhook and `GET /api/v1/leads` catch-up (Settings "Import recent leads" and `/api/cron/run`), de-duplicated per org in `MetaLead`. Cursor in `Organization.wasiLeadsCursor`.
 - Retired the CRM's own Lead Ads: Page connect/sync/disconnect, `/api/webhooks/meta-leads`, the Graph client and the Page token columns. `MetaLead` history kept.
 - Settings: "Facebook & Instagram leads" card links to Wasi to connect Pages.
+- Fix: leads are read tolerantly, so only one with no id is refused. They are claimed under the Wasi id, and Meta's leadgen id is checked too. The cron catch-up runs last, with a 200 s deadline.

@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
+const LEAD_IMPORT_BUDGET_MS = 200_000;
 
 function authorized(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -23,10 +24,11 @@ async function handler(req: NextRequest) {
   if (!authorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const started = Date.now();
   const summary = await runScheduledAutomations();
-  const leads = await importAllWasiLeads();
   const nurture = await runNurture();
   // Wasi redelivers for about 3 hours (1 min … 2 h backoff), so a week of processed event ids is plenty.
   await db.processedWasiEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 24 * 3600_000) } } });
+  // Last, with a deadline inside maxDuration: an unfinished catch-up resumes from the stored cursor next run.
+  const leads = await importAllWasiLeads(started + LEAD_IMPORT_BUDGET_MS);
   return NextResponse.json({ ok: true, ...summary, ...leads, ...nurture, ms: Date.now() - started });
 }
 
