@@ -23,6 +23,7 @@
 - Charts follow the dataviz rule "one axis": monthly loss % lives in the hour table, not a second y-axis.
 
 - Never run `next build` while `next dev` is running (shared `.next`).
+- Production (verified 2026-12-21): https://zeedra.sirahdigital.in on **Vercel**, not Hostinger. DNS: CNAME → Vercel, zone `sirahdigital.in` on GoDaddy nameservers (domaincontrol.com). `/api/health` reports db up, AUTH_SECRET/CRON_SECRET/APP_URL set, AI and Google Calendar off.
 - WASI: Prisma client is generated into `services/wasi/src/generated/prisma` (gitignored), and Prisma imports go through it. Locally it runs on the root `node_modules`, while CI and deploys `npm ci` inside `services/wasi`. Its tests rebuild `prisma/test.db` by deleting that file, since Prisma refuses `--force-reset` from agents.
 
 ## Open questions
