@@ -1,6 +1,17 @@
 # Architecture (build-docs)
 
-App-wide architecture: see [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). This file covers the shading subsystem.
+App-wide architecture: see [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). This file covers the shading subsystem and WASI (planned).
+
+## WASI: WhatsApp Tech Provider service (planned, see PLAN.md)
+- **Where:** `services/wasi/`, a separate deployable (Next.js 15, Prisma, its own Postgres) on a public HTTPS domain. It is the only system holding Meta secrets and tenant business tokens (AES-256-GCM).
+- **Boundaries:**
+  - WASI owns everything Meta-facing: Embedded Signup, token exchange, the webhook, Graph API calls, and template and media proxying.
+  - The CRM owns business data: leads, messages, templates, automations, nurture. It never calls Meta for WASI tenants.
+- **CRM → WASI:** REST `/v1/...` authenticated with an API key plus an HMAC (`X-Wasi-Timestamp`, `X-Wasi-Signature`), with idempotency keys on sends.
+- **WASI → CRM:** signed events to `/api/wasi/events` through an outbox with retries. Types: `connection.*`, `message.received`, `message.status`, `template.status`, `account.health`. De-duplicated by `X-Wasi-Event-Id`.
+- **Tenant mapping:** `ClientApp` + `externalOrgId` (CRM `Organization.id`) → `Connection` (WABA, phone number id, token).
+- **One inbound pipeline:** `processWaChange(orgId, value)` in the CRM is used by both the legacy webhook and WASI events.
+- **Transport per org:** `Organization.waProvider` is `WASI` | `LEGACY` (direct token, only until App Review passes) | `NONE` (simulated, wa.me fallback).
 
 ## Shading subsystem
 - `src/lib/solar/shading.ts`: pure TS, no DOM. Projection (lat/lng → local metres), layout (`buildScene`), sun position, ray casting, `instantShading`, `shadowPolygons`, `annualAnalysis`.

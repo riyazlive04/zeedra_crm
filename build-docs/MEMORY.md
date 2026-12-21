@@ -4,6 +4,10 @@
 - 2026-12-07: `build-docs/` created for the build workflow; existing `docs/` (architecture, user guides) stays and is not duplicated.
 - 2026-12-07: Shading work keeps the existing physics (NOAA sun, ray-traced beam shading, 3 bypass-diode substrings, sky-view diffuse, NASA POWER GHI). Only outputs, drawing and UX change.
 - No DB schema changes for shading metrics; only `shadingLossPct` and `annualKwh` are persisted on Design. (Plan approved as-is 2026-12-07: TSRF not persisted, report via browser print without map image.)
+- 2026-12-21: WhatsApp for every tenant goes through **WASI**, the user's name for a separate service connecting to Meta as a **Tech Provider** (Embedded Signup v4). It is not a third-party BSP. Tenants pay Meta directly; no credit line. Plan pending approval.
+- 2026-12-21: WASI is a separate app (user's choice). Tradeoff raised: a second deployment and service-to-service auth, in exchange for keeping Meta secrets and tokens out of the CRM and letting other products reuse it.
+- 2026-12-21: The CRM stays the system of record for messages; WASI stores no message history, only an outbox of undelivered events.
+- 2026-12-21: Plan approved. WASI lives in `services/wasi/` in this repo. It follows the CRM's database pattern (SQLite dev, Postgres prod), so the outbox claims events with a conditional update (lease), not `SKIP LOCKED`.
 
 ## Constraints and conventions
 - Typed coordinates go through `src/lib/coords.ts` only. Plain numbers need a decimal point (else they're an address, e.g. "12, 45"); letters must be on both values or neither. Swap hints only for plain numbers (letters/links fix the order) and use India's bounding box.
@@ -16,10 +20,18 @@
 - Charts follow the dataviz rule "one axis": monthly loss % lives in the hour table, not a second y-axis.
 
 - Never run `next build` while `next dev` is running (shared `.next`).
+- WASI: Prisma client is generated into `services/wasi/src/generated/prisma` (gitignored), and Prisma imports go through it. Locally it runs on the root `node_modules`, while CI and deploys `npm ci` inside `services/wasi`. Its tests rebuild `prisma/test.db` by deleting that file, since Prisma refuses `--force-reset` from agents.
 
 ## Open questions
 - Should TSRF be persisted on Design for the designs list / proposals? (Needs a migration; deferred.)
 
+- WASI hosting: same host as the CRM (Docker VPS / Vercel)? It needs a public HTTPS domain before F2.
+- Legacy direct-token mode: keep it for Zeedra's own number until App Review passes, then remove it (proposed)?
+- Inbound media is kept only as long as Meta keeps it; permanent storage needs S3/R2 (not chosen).
+- Coexistence (F8): build it, or leave it for later?
+
 ## Known issues
+- WhatsApp webhook `verifyMetaSignature` accepts unsigned requests when `WHATSAPP_APP_SECRET` is empty (it is empty in local `.env`). Fixed for WASI in F1; the legacy route still needs `WHATSAPP_APP_SECRET` set in production.
+- "Meta approved" template badge only checks that a name was typed; variables map by position in the body. Fixed by F5.
 - 2026-12-07: `git push` to riyazlive04/zeedra_crm fails with 403 for user Jesheeba; feature commits stay local until access is granted.
 - Shadows on the 2D map are projected onto every zone-height plane and are not clipped to roof outlines.

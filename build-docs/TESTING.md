@@ -48,3 +48,14 @@
 - End-to-end (script against the local server, demo seed account): 8 inputs parsed → `POST /api/designs` → `GET` → saved lat/lng and editor centre compared, editor page 200, design deleted. Found: (1) DMS values lost their 17th digit in storage (≈1e-15°) → DMS now rounded to 8 decimals (~1 mm), result 8/8 exact; (2) server accepted `0, 0` → `createSchema` refine, now HTTP 400. 0 temporary designs left.
 - Test change: three DMS assertions demanded 9 decimals; intended precision is now 8, so they check 7 (±0.05 mm). Full suite 160/160, `tsc` clean.
 - Browser check not possible this session: the connected Chrome ("Browser 2") runs on another computer whose localhost:3000 is a different app; the tab then left the automation group. Client wiring was browser-verified on 2026-12-07.
+
+## WASI (services/wasi)
+- Run: `cd services/wasi && npx prisma generate && npm test` (vitest, SQLite `prisma/test.db` rebuilt by `tests/global-setup.ts`).
+- The setup deletes only `services/wasi/prisma/test.db` and runs a plain `db push`. Prisma blocks `db push --force-reset` when an AI agent runs it, and that guard is deliberately not bypassed.
+- Meta and the CRM are simulated: signed `Request` objects are sent to the route handlers, and `fetch` is stubbed for event delivery.
+
+### WASI F1 core (2026-12-21)
+- 33/33 pass: `crypto.test.ts` 13, `meta-webhook.test.ts` 7, `outbox.test.ts` 8, `client-auth.test.ts` 5. Passed on the first run.
+- AC1 queues 3 events (2 messages, 1 status); Meta retries add nothing. AC2: unsigned, wrongly signed and secret-unset requests get 401; bad JSON 400. AC3 handshake. AC4 encryption round-trip, tamper, truncated tag, wrong key. AC5 key, signature, ±5 min skew. AC6 signed delivery, 500 and network-error retry, backoff, 2 parallel runs give 5 sends for 5 events, dead after 72 h, purge after 7 days.
+- Manual `next start` check: without `WASI_ENC_KEY` the server first stayed up answering 500. Fixed to exit with code 1 and a clear message (`lib/startup.ts`). With the key, `/api/health` returns 200 and an unsigned webhook gets 401.
+- Regression: CRM suite 160/160; root `tsc` clean (`services` excluded); WASI `tsc` and `next build` clean.

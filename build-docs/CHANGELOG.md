@@ -33,3 +33,10 @@ _(one entry per feature commit)_
 ## fix coordinate-entry follow-up (2026-12-08)
 - Parser also reads labelled values, Android `geo:` links, Google directions/place paths, GPS-style DMS (spaces or d/m/s), trailing punctuation, `/` and `|` separators.
 - DMS results rounded to 8 decimals so saved == parsed; `/api/designs` rejects `0, 0`.
+
+## WASI F1 wasi-core (2026-12-21)
+- New service `services/wasi/` (Next.js 15, Prisma; SQLite dev / Postgres prod with initial migration) with its own models: ClientApp, Tenant, Connection, OutboxEvent.
+- `/api/meta/webhook`: verify handshake; signature required (401 when `META_APP_SECRET` is unset); `messages` changes routed by phone number id to one event per message or status, with deterministic ids.
+- Outbox: signed delivery to the client app (`X-Wasi-Event-Id`, `-Timestamp`, `-Signature`), lease-based claim safe for parallel runs, backoff 1 min → 1 h, dead after 72 h, purge after 7 days; `/api/cron/dispatch`.
+- Client auth (API key + HMAC, ±5 min), `/api/v1/ping`, `/api/health`, `scripts/create-client.ts`; AES-256-GCM token encryption; logger redacts secrets; exits on startup without a valid `WASI_ENC_KEY`.
+- Repo: root tsconfig, `.dockerignore` and `.gitignore` updated; `set-db-provider.mjs` takes a schema path; CI `wasi` job.

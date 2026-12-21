@@ -1,0 +1,80 @@
+// WASI: WhatsApp Tech Provider service. Holds Meta-facing state for every tenant of every client app.
+// Dev uses SQLite; production switches to PostgreSQL (node ../../scripts/set-db-provider.mjs postgresql prisma/schema.prisma).
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+/// A product that uses WASI (e.g. the Zeedra CRM). Authenticates with an API key + HMAC; receives signed events.
+model ClientApp {
+  id               String   @id @default(cuid())
+  name             String
+  apiKeyHash       String   @unique // sha256 of the API key; the key itself is shown once at creation
+  signingSecretEnc String // AES-256-GCM (lib/crypto)
+  eventsUrl        String
+  createdAt        DateTime @default(now())
+
+  tenants Tenant[]
+  events  OutboxEvent[]
+}
+
+/// One customer organisation of a client app (externalOrgId = the client's own org id).
+model Tenant {
+  id            String   @id @default(cuid())
+  clientAppId   String
+  externalOrgId String
+  createdAt     DateTime @default(now())
+
+  clientApp  ClientApp   @relation(fields: [clientAppId], references: [id], onDelete: Cascade)
+  connection Connection?
+
+  @@unique([clientAppId, externalOrgId])
+}
+
+/// The tenant's WhatsApp Business Account + phone number, connected through Embedded Signup.
+model Connection {
+  id             String   @id @default(cuid())
+  tenantId       String   @unique
+  businessId     String?
+  wabaId         String
+  phoneNumberId  String   @unique
+  displayPhone   String?
+  verifiedName   String?
+  tokenEnc       String? // business token, AES-256-GCM; wiped on disconnect
+  status         String   @default("PENDING") // PENDING | CONNECTED | DISCONNECTED | RESTRICTED | TOKEN_INVALID
+  quality        String?
+  messagingLimit String?
+  coexistence    Boolean  @default(false)
+  lastError      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([wabaId])
+}
+
+/// Events waiting to be delivered to a client app. Id is deterministic where possible so Meta retries don't duplicate.
+model OutboxEvent {
+  id            String    @id
+  clientAppId   String
+  type          String
+  payload       Json
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  lockedUntil   DateTime?
+  deliveredAt   DateTime?
+  deadAt        DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+
+  clientApp ClientApp @relation(fields: [clientAppId], references: [id], onDelete: Cascade)
+
+  @@index([deliveredAt, deadAt, nextAttemptAt])
+}
