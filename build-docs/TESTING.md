@@ -128,3 +128,8 @@
 - CRM 234/234 (17 files). `tsc` clean. `next build` passes.
 - Review fixes (2026-12-21). `tests/wasi-leads.test.ts` now has 25 tests and new `tests/wasi-leads-cron.test.ts` has 1. Added: a `leadgen_id` matching a pre-W6 row is not re-imported; the `wasi:<id>` key; webhook and catch-up copies make one row, with `leadgen_id` given to only one copy, in both orders; numeric ids, epoch `created_time`, answers as a list; id with unreadable fields → stored with reason, 200; catch-up item without an id is skipped and the cursor moves on; deadline stops after the first page and the next run resumes; the scheduler defers orgs after the deadline; cron order automations → nurture → purge → leads, with a deadline about 200 s out. The AC1 key assertion now expects `wasi:<id>` (key changed by review item 3).
 - CRM 244/244 (18 files). `tsc` clean. `next build` passes.
+
+### End-to-end: Zeedra on Wasi (2026-12-21)
+- New `tests/wasi-e2e.test.ts` (9): one tenant through the real routes against a fake Wasi (routes by method and path, checks the Bearer key): connect + template sync, inbound message + replay, reply via `/api/whatsapp`, delivered → read (late receipt doesn't downgrade), approved template send then PAUSED webhook blocks the next send, Facebook lead by webhook then catch-up creates nothing, 401 → reconnect_needed and the next send skips Wasi, disconnect → webhook 404. Secrets check: partner secret only in the token body, tenant key only in Authorization headers, nothing in logs.
+- No app bugs found. CRM 332/332 (20 files). `tsc` clean except stale `.next/types` for the removed routes (dev server running).
+- Note: two concurrent `vitest` runs share `prisma/test.db` and fail (EPERM / missing rows). Run one suite at a time.
