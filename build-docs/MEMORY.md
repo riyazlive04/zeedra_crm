@@ -25,6 +25,15 @@
 - 2026-12-21: Wasi answered every question (build-docs/wasi-answers-2026-12-21.md) and shipped revoke, wasi_message_id in message.status, per-key rate limits (300/min per key) and media download. Partner app `zeedra` registered; the partner secret sits in a root-only file on the Wasi server for the owner to move into Vercel and then delete.
 - 2026-12-21: User approved W7 (wasi-contract-fixes). W8 media: store files in Postgres, 10 MB cap (user's choice). Billing: each tenant pays Wasi; ask Wasi for a one-time no-login pay link on 402. Wasi recommends against running Embedded Signup on Zeedra's domain (accepted: the tenant already stays in Zeedra's popup).
 - 2026-12-21: User asked Wasi for all four offered items (reply in build-docs/wasi-reply-2026-12-21.md): idempotency key on sends, Facebook Pages via a partner popup, a one-time no-login pay link on 402, and Wasi template id in the status webhook plus the standard 403 shape for leads. Zeedra adopts each once Wasi confirms the exact shape.
+- 2026-12-21: W8 (wasi-media) decisions:
+  - Storage: `WhatsAppMedia` table, one row per message, deleted with it; bytes ≤10 MB in the database. Statuses `pending|stored|too_large|expired`; there is no `failed`. Larger files are streamed from Wasi on demand.
+  - Webhook: one download try, with timeout = min(5 s, arrival + 8 s − now), skipped if under 1 s is left, so it fits inside Wasi's 10 s wait.
+  - Retries: the cron retries with backoff of min(2^attempts, 360) minutes and no attempt cap. A file still pending after 30 days, or one Wasi answers 410 for, becomes `expired`.
+  - Concurrency: every status write is compare-and-set on `pending`, so the webhook and the cron can't overwrite a stored file.
+  - 401/402: the org's status flips, the row stays pending and no attempt is used.
+  - Display: only JPEG/PNG/WebP are shown inline; everything else downloads as an attachment with `nosniff` and a sandbox CSP.
+  - Access: the media route needs `whatsapp:send` plus the user's org and lead scope.
+  - Open with Wasi: confirm that media is never served through a redirect. Zeedra uses `redirect:"error"`.
 - Open, for the Wasi session (sent as build-docs/wasi-requests.md, 2026-12-21; also lists undocumented-behaviour questions and an idempotency key for sends): partner account creation; partner billing; Embedded Signup from Zeedra's domain; Facebook Pages in the partner flow; a revoke endpoint; per-key rate limits; Wasi `id` in `message.status`; media download.
 
 ## Constraints and conventions
