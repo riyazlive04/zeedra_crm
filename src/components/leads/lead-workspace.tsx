@@ -16,7 +16,7 @@ import { BillReader } from "../bill-reader";
 import { SolarEstimate } from "../solar-estimate";
 import { PanelLayoutEditor, usePanelLayout } from "../solar/panel-layout-editor";
 import { BookAppointmentModal } from "../appointments/book-modal";
-import { WhatsAppThread, type WaMessage } from "../whatsapp/thread";
+import { WhatsAppThread, type SendTemplate, type WaMessage } from "../whatsapp/thread";
 import { Map } from "../map/map";
 import { Modal } from "../modal";
 import { api } from "@/lib/client";
@@ -43,7 +43,7 @@ interface Props {
   lead: Lead;
   settings: OrgSettings;
   users: { id: string; name: string; role: string }[];
-  templates: { key: string; name: string }[];
+  templates: SendTemplate[];
   activities: { id: string; type: string; title: string; body: string | null; createdAt: Date; user: { name: string } | null }[];
   messages: WaMessage[];
   perms: { assign: boolean; reviewQuotes: boolean; createQuote: boolean; whatsapp: boolean; edit: boolean };

@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## T2 template-send-values (2026-12-22)
+- Picking a template with its own variables in the inbox or on a lead opens a form: one field per variable, with a live preview. Templates without them still send in one click.
+- `POST /api/whatsapp` send takes `params`; only the template's own variables are read from it (a typed `{{name}}` or an extra key is ignored). Values: non-empty, one line, at most 4 spaces in a row, at most 500 characters.
+- `sendWhatsApp` refuses any template variable without a value, naming it (no more "-"), before anything is stored or sent. A paused or disabled template reports that first. Lead values are put on one line for Meta.
+- The thread stores template sends as the customer saw them: header, body, footer and button labels.
+
 ## fix wasi-webhook fast ack (2026-12-22)
 - Wasi webhook stores receipts, lead and message, records the event and answers 200; activity, notify, flows, triggers and the media try run in `after()`, each step logged on failure without stopping the others.
 - Deferred work runs only for messages the delivery inserted (a P2002 on the wamid counts as not new): flows once per message.

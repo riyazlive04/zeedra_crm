@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "./db";
 import { renderTemplate, templateVariables } from "./text";
-import { customVariables } from "./template-vars";
+import { missingTemplateValues } from "./template-vars";
 import { logActivity } from "./activity";
 import { WasiKeyError, statusFromHttp, wasiRequest } from "./wasi";
 import { templateBlockedReason } from "./wasi-templates";
@@ -116,29 +116,35 @@ export async function sendWhatsApp(opts: {
 
   let body = opts.body ?? "";
   let metaTemplate: { name: string; params: Record<string, string> } | null = null;
+  let templateParts: { header: string | null; footer: string | null; buttons: string[] } | null = null;
   if (opts.templateKey) {
     const t = await db.messageTemplate.findUnique({
       where: { organizationId_key: { organizationId: opts.orgId, key: opts.templateKey } },
     });
     if (!t || !t.active) throw new Error(`Template "${opts.templateKey}" not found or inactive`);
-    // The user's own variables have no stand-in: sending "-" for an offer price would mislead (T1; T2 adds the values).
-    const unfilled = customVariables(t.body).find((v) => !String(opts.vars?.[v] ?? "").trim());
-    if (unfilled) throw new ApiError(400, `Template "${t.key}" needs a value for {{${unfilled}}}`);
-    body = renderTemplate(t.body, opts.vars ?? {});
+    // Paused or disabled first: no value would make it sendable.
     const blocked = templateBlockedReason(t);
     if (blocked) throw new ApiError(400, blocked);
+    // T2: every variable needs a real value; a "-" stand-in would mislead the customer.
+    const missing = missingTemplateValues(t.body, opts.vars ?? {});
+    if (missing.length) throw new ApiError(400, `Template "${t.key}" needs a value for ${missing.map((v) => `{{${v}}}`).join(", ")}`);
+    body = renderTemplate(t.body, opts.vars ?? {});
     if (t.metaTemplateName && t.wasiStatus === "approved") {
       metaTemplate = {
         name: t.metaTemplateName,
-        // Wasi needs every named parameter, none empty.
-        params: Object.fromEntries(templateVariables(t.body).map((v) => [v, String(opts.vars?.[v] ?? "").trim() || "-"])),
+        // Wasi needs every named parameter; Meta refuses newlines and long space runs in them (an address typed on two lines).
+        params: Object.fromEntries(templateVariables(t.body).map((v) => [v, String(opts.vars?.[v]).replace(/\s+/g, " ").trim()])),
       };
     }
+    templateParts = { header: t.headerType === "TEXT" ? t.headerText : null, footer: t.footer, buttons: Array.isArray(t.buttons) ? (t.buttons as { text?: unknown }[]).map((b) => String(b?.text ?? "")).filter(Boolean) : [] };
   }
   if (!body.trim()) throw new Error("Message body is empty");
   const buttons = (opts.buttons ?? []).map((b) => b.trim()).filter(Boolean).slice(0, 3);
   // Stored/fallback text lists the options so they also work as a plain wa.me message.
-  const storedBody = buttons.length && !metaTemplate ? `${body}\n\n${buttons.map((b, i) => `${i + 1}. ${b}`).join("\n")}` : body;
+  const storedBody = templateParts
+    ? // T2: the thread shows the template as the customer saw it: header, body, footer and its buttons.
+      [templateParts.header && `*${templateParts.header}*`, body, templateParts.footer, templateParts.buttons.map((b) => `[${b}]`).join(" ")].filter(Boolean).join("\n\n")
+    : buttons.length ? `${body}\n\n${buttons.map((b, i) => `${i + 1}. ${b}`).join("\n")}` : body;
 
   const msg = await db.whatsAppMessage.create({
     data: {

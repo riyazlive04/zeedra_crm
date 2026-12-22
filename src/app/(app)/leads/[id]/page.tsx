@@ -31,7 +31,7 @@ export default async function LeadPage({ params }: { params: Promise<{ id: strin
     }),
     orgSettings(session.orgId),
     db.user.findMany({ where: { organizationId: session.orgId, active: true }, select: { id: true, name: true, role: true }, orderBy: { name: "asc" } }),
-    db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true }, orderBy: { name: "asc" } }),
+    db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true, body: true }, orderBy: { name: "asc" } }),
     db.activity.findMany({ where: { leadId: id }, orderBy: { createdAt: "desc" }, take: 100, include: { user: { select: { name: true } } } }),
     db.whatsAppMessage.findMany({
       where: { leadId: id },

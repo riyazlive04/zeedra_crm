@@ -77,14 +77,23 @@ describe("W4 AC1: documented request shapes with the tenant's bearer key; 201 st
     expect(await stored(r.id)).toMatchObject({ status: "SENT", providerId: "wamid.OK1", wasiMessageId: "msg_1", error: null, direction: "OUT" });
   });
 
-  it("W4 AC1: template → {to, type:template, template, params} by variable name, no language field, empty values sent as '-'", async () => {
+  it("W4 AC1: template → {to, type:template, template, params} by variable name, no language field", async () => {
     const orgId = await connectedOrg();
     await addTemplate(orgId, { key: "quote", body: "Hi {{name}}, your {{kw}} kW quote is ready. {{name}}, call {{companyPhone}}", metaTemplateName: "quote_ready", wasiStatus: "approved" }); // W5: only approved templates go out as templates
-    const r = await sendWhatsApp({ orgId, phone: PHONE, templateKey: "quote", vars: { name: "Ravi", kw: 5, companyPhone: "  " } }); // T1: only Zeedra's own variables fall back to "-"
+    const r = await sendWhatsApp({ orgId, phone: PHONE, templateKey: "quote", vars: { name: "Ravi", kw: 5, companyPhone: "+91 98400 55500" } });
 
-    expect(sent().body).toEqual({ to: PHONE, type: "template", template: "quote_ready", params: { name: "Ravi", kw: "5", companyPhone: "-" } });
+    expect(sent().body).toEqual({ to: PHONE, type: "template", template: "quote_ready", params: { name: "Ravi", kw: "5", companyPhone: "+91 98400 55500" } });
     expect(r.status).toBe("SENT");
-    expect((await stored(r.id)).body).toBe("Hi Ravi, your 5 kW quote is ready. Ravi, call   ");
+    expect((await stored(r.id)).body).toBe("Hi Ravi, your 5 kW quote is ready. Ravi, call +91 98400 55500");
+  });
+
+  // T2 changed this: an empty value used to go out as "-"; now the send is refused before anything is stored or sent.
+  it("T2 AC2: an empty Zeedra value (blank company phone) refuses the send, naming the variable; Wasi not called, nothing stored", async () => {
+    const orgId = await connectedOrg();
+    await addTemplate(orgId, { key: "quote", body: "Hi {{name}}, call {{companyPhone}} today.", metaTemplateName: "quote_ready", wasiStatus: "approved" });
+    await expect(sendWhatsApp({ orgId, phone: PHONE, templateKey: "quote", vars: { name: "Ravi", companyPhone: "  " } })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("{{companyPhone}}") });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await db.whatsAppMessage.count({ where: { organizationId: orgId } })).toBe(0);
   });
 
   it("W4 AC1: a template without an approved name is sent as text with the rendered body", async () => {

@@ -1,6 +1,6 @@
 # PLAN: WhatsApp template builder (like WhatsApp Manager)
 
-Status: **approved** (2026-12-22), including both behaviour changes below. T1 built and pushed 2026-12-22 (editor browser check by the owner after deploy); next: T2.
+Status: **approved** (2026-12-22), including both behaviour changes below. T1 built and pushed 2026-12-22 (editor browser check by the owner after deploy). T2 built and pushed 2026-12-22 (values form browser check by the owner after deploy); next: T3.
 
 ## Goal and scope
 Tenants create WhatsApp templates in Zeedra the way they do in Meta's WhatsApp Manager: header, body with their own variables and sample values, footer, buttons and a live preview. Zeedra then sends those templates with the right values.

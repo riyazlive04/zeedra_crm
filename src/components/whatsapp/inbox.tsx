@@ -8,7 +8,7 @@ import clsx from "clsx";
 import { Search, MessageCircle, ArrowLeft } from "lucide-react";
 import { Card, EmptyState } from "../ui";
 import { TemperatureBadge } from "../badges";
-import { WhatsAppThread } from "./thread";
+import { WhatsAppThread, type SendTemplate } from "./thread";
 import { displayPhone } from "@/lib/text";
 
 export interface Conversation {
@@ -20,7 +20,7 @@ export interface Conversation {
   lead: { id: string; name: string; code: string; phone: string; temperature: string };
 }
 
-export function Inbox({ conversations, templates, initialLead, connected }: { conversations: Conversation[]; templates: { key: string; name: string }[]; initialLead?: string; connected: boolean }) {
+export function Inbox({ conversations, templates, initialLead, connected }: { conversations: Conversation[]; templates: SendTemplate[]; initialLead?: string; connected: boolean }) {
   const [active, setActive] = useState<string | null>(initialLead ?? null);
   const [q, setQ] = useState("");
   const list = conversations.filter((c) => !q || c.lead.name.toLowerCase().includes(q.toLowerCase()) || c.lead.phone.includes(q.replace(/\D/g, "")));

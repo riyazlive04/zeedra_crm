@@ -82,6 +82,17 @@ export function linkError(value: string, { button = false } = {}): string | null
 }
 
 /** Phone as sent to the API: spaces, dashes and brackets removed. */
+/** T2: a value typed for a template variable at send time. Meta refuses newlines and long runs of spaces in parameters. */
+export const PARAM_VALUE_MAX = 500;
+export function paramValueError(value: string): string | null {
+  const v = value.trim();
+  if (!v) return "Type a value.";
+  if (v.length > PARAM_VALUE_MAX) return `At most ${PARAM_VALUE_MAX} characters.`;
+  if (/[\r\n\t]/.test(v)) return "Keep it on one line.";
+  if (/ {5,}/.test(v)) return "Use at most 4 spaces in a row.";
+  return null;
+}
+
 export const normalisePhone = (p: string) => p.replace(/[\s()-]/g, "");
 export const PHONE = /^\+?\d{8,15}$/;
 export const phoneError = (p: string) => (PHONE.test(normalisePhone(p)) ? null : "Enter the number with country code, 8–15 digits.");

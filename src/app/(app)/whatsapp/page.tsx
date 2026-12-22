@@ -18,7 +18,7 @@ export default async function WhatsAppPage({ searchParams }: { searchParams: Pro
       take: 1500,
       select: { leadId: true, body: true, direction: true, status: true, createdAt: true, lead: { select: { id: true, name: true, code: true, phone: true, temperature: true } } },
     }),
-    db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true }, orderBy: { name: "asc" } }),
+    db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true, body: true }, orderBy: { name: "asc" } }),
     db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: waConnectionSelect }),
   ]);
 

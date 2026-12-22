@@ -4,10 +4,21 @@ import { useEffect, useRef, useState } from "react";
 import { format, isSameDay } from "date-fns";
 import { Send, Sparkles, Check, CheckCheck, AlertCircle, Bot, FileText, ExternalLink, Download, Film, Mic, Image as ImageIcon } from "lucide-react";
 import clsx from "clsx";
-import { Button } from "../ui";
+import { Button, Field } from "../ui";
+import { Modal } from "../modal";
 import { api } from "@/lib/client";
 import { useToast } from "../toast";
 import { isInlineImage } from "@/lib/media-inline";
+import { customVariables } from "@/lib/template-vars";
+import { paramValueError } from "@/lib/template-rules";
+import { humanize } from "@/lib/text";
+
+/** A template the thread can send; `body` tells which of its variables someone has to type (T2). */
+export interface SendTemplate {
+  key: string;
+  name: string;
+  body: string;
+}
 
 export interface WaMessage {
   id: string;
@@ -73,7 +84,7 @@ export function WhatsAppThread({
 }: {
   leadId: string;
   initial?: WaMessage[];
-  templates: { key: string; name: string }[];
+  templates: SendTemplate[];
   height?: number | string;
   canSend?: boolean;
 }) {
@@ -103,7 +114,16 @@ export function WhatsAppThread({
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length]);
 
-  async function send(payload: { body?: string; templateKey?: string }) {
+  // T2: a template with its own variables ({{offer_price}}) asks for their values before sending.
+  const [askFor, setAskFor] = useState<SendTemplate | null>(null);
+  function pickTemplate(key: string) {
+    const t = templates.find((x) => x.key === key);
+    if (!t) return;
+    if (customVariables(t.body).length) setAskFor(t);
+    else send({ templateKey: t.key });
+  }
+
+  async function send(payload: { body?: string; templateKey?: string; params?: Record<string, string> }): Promise<boolean> {
     setSending(true);
     try {
       const r = await api<{ status: string; error?: string; waLink: string }>("/api/whatsapp", { body: { action: "send", leadId, ...payload } });
@@ -114,8 +134,10 @@ export function WhatsAppThread({
       }
       setText("");
       await reload();
+      return true;
     } catch (e) {
       toast.error("Send failed", e instanceof Error ? e.message : undefined);
+      return false;
     } finally {
       setSending(false);
     }
@@ -182,7 +204,7 @@ export function WhatsAppThread({
             <select
               className="input h-8 w-auto max-w-[12rem] py-0 text-xs"
               value=""
-              onChange={(e) => e.target.value && send({ templateKey: e.target.value })}
+              onChange={(e) => e.target.value && pickTemplate(e.target.value)}
               disabled={sending}
               aria-label="Send template"
             >
@@ -223,6 +245,72 @@ export function WhatsAppThread({
           </form>
         </div>
       )}
+      {askFor && (
+        <TemplateValues
+          template={askFor}
+          sending={sending}
+          onClose={() => setAskFor(null)}
+          onSend={async (params) => {
+            if (await send({ templateKey: askFor.key, params })) setAskFor(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** T2: one field per variable the template's author added; Zeedra's own variables are filled in from the lead by the server. */
+function TemplateValues({ template, sending, onClose, onSend }: { template: SendTemplate; sending: boolean; onClose: () => void; onSend: (params: Record<string, string>) => void }) {
+  const vars = customVariables(template.body);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const errors = Object.fromEntries(vars.map((v) => [v, paramValueError(values[v] ?? "")]));
+  const ok = vars.every((v) => !errors[v]);
+  // Typed values replace their variables; Zeedra's own stay as {{name}} until the server fills them from the lead.
+  const submit = () => {
+    setTried(true);
+    if (ok) onSend(Object.fromEntries(vars.map((v) => [v, values[v].trim()])));
+  };
+  const preview = template.body.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (m, v: string) => (vars.includes(v) && values[v]?.trim() ? values[v].trim() : m));
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`Send ${template.name}`}
+      subtitle="Type the values this template needs. Details like the customer's name are filled in automatically."
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={sending} onClick={submit}>
+            <Send className="h-4 w-4" /> Send
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        {vars.map((v, i) => (
+          <Field key={v} label={humanize(v)} error={tried ? errors[v] : null}>
+            <input
+              className="input"
+              autoFocus={i === 0}
+              value={values[v] ?? ""}
+              aria-invalid={tried && !!errors[v]}
+              onChange={(e) => setValues({ ...values, [v]: e.target.value })}
+            />
+          </Field>
+        ))}
+        <button type="submit" hidden />
+      </form>
+      <div className="mt-4 rounded-lg p-3" style={{ backgroundColor: "#efeae2" }}>
+        <div className="text-[11px] font-medium text-slate-600">Preview</div>
+        <div className="mt-1 w-fit max-w-full whitespace-pre-wrap break-words rounded-lg rounded-tr-none bg-[#d9fdd3] px-3 py-1.5 text-[13px] text-slate-800 shadow-sm">{preview}</div>
+      </div>
+    </Modal>
   );
 }

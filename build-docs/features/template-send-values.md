@@ -6,12 +6,13 @@ A template with custom variables (e.g. `{{offer_price}}`) can't be sent unless s
 ## Architecture
 - **Picking a template** in the thread (`thread.tsx`) that has custom variables opens a small form, with:
   - one labelled field per custom variable, its sample as the placeholder;
-  - a read-only preview with Zeedra's own variables filled in from the lead.
+  - a read-only preview: typed values filled in; Zeedra's own variables stay as `{{name}}` (the server fills them from the lead). *As built:* no extra call to fetch the lead's values for the preview.
 - **`POST /api/whatsapp`** `send` accepts `params: {variable: value}` (strings, each ≤500, trimmed).
 - **`sendWhatsApp`** merges the values: lead variables from `leadTemplateVars` first, then the typed `params` for custom variables. Typed values may not override Zeedra's own variables.
 - **A shared check `missingTemplateValues(template, values)`** blocks the send before calling Wasi. The `-` fallback is removed for all variables:
   - Zeedra's own variables with no data for this lead (e.g. no `kw` yet) are listed, with a link to the lead.
-- **The stored message** is the rendered header text + body + footer, with button labels listed, so the thread shows what the customer saw.
+- **The stored message** is the rendered header text + body + footer, with button labels listed, so the thread shows what the customer saw. *As built:* `*Header*`, body, footer and `[Button] [Button]`, separated by blank lines.
+- *As built:* values the lead supplies (an address on two lines) are put on one line for Meta instead of being refused; only typed values are refused. A paused or disabled template reports that first, before any missing value.
 
 ## Impact map
 - `src/components/whatsapp/thread.tsx` (template select → values form).

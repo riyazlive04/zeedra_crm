@@ -1017,13 +1017,15 @@ describe("T1 Contract: sending and pickers with custom variables", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("T1 Contract: sendWhatsApp with the value → Wasi gets it in params; a missing Zeedra variable still gets -", async () => {
+  // T2 changed the second half: a missing Zeedra variable used to go out as "-"; it is now refused like a custom one.
+  it("T1 Contract + T2 AC2: sendWhatsApp with the value → Wasi gets it in params; a missing Zeedra variable is refused, not sent as -", async () => {
     await seedOffer();
     stubFetch(200, { messages: [{ id: "wamid.1" }], id: "wamid.1" });
     await sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { name: "Ravi", offer_price: "₹1,20,000" } });
     expect(lastCall().body).toMatchObject({ type: "template", template: "offer", params: { name: "Ravi", offer_price: "₹1,20,000" } });
-    await sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { offer_price: "₹99,000" } });
-    expect(lastCall().body.params).toEqual({ name: "-", offer_price: "₹99,000" });
+    fetchMock.mockClear();
+    await expect(sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { offer_price: "₹99,000" } })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("{{name}}") });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   const OWN_VARS = /own variables/;
@@ -1105,5 +1107,95 @@ describe("T1 AC4: key from the name (template-auto-key)", () => {
     const dup = await create({ key: "my_key", name: "Other" });
     expect(dup.status).toBe(409);
     expect(await keys()).toEqual(["my_key"]);
+  });
+});
+
+// T2 send templates with custom values: build-docs/features/template-send-values.md AC1–AC5.
+describe("T2 template-send-values: the inbox send asks for the template's own values", () => {
+  const lead = () => db.lead.create({ data: { organizationId: orgId, code: "LD-1", name: "Ravi Kumar", phone: "919811111111" } });
+  const send = async (leadId: string, templateKey: string, params?: Record<string, string>) => {
+    const res = await whatsappRoute(req("/api/whatsapp", "POST", { action: "send", leadId, templateKey, ...(params ? { params } : {}) }), { params: Promise.resolve({}) });
+    return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+  };
+  const seed = (over: Record<string, unknown> = {}) =>
+    seedTemplate({ key: "offer", body: OFFER, paramExamples: SAMPLES, metaTemplateName: "offer", wasiTemplateId: "tpl_offer", wasiStatus: "approved", ...over });
+  const PHONE = "919811111111";
+  let userBefore = "";
+  // A successful send logs an activity by the session's user, so the session needs a real user.
+  beforeEach(async () => {
+    stubFetch(201, { id: "wasi_1", meta_message_id: "wamid.1" });
+    userBefore = session.userId;
+    session.userId = (await db.user.create({ data: { organizationId: orgId, name: "Owner", email: `o-${crypto.randomUUID()}@t.test`, passwordHash: "x", role: "OWNER" } })).id;
+  });
+  afterEach(() => {
+    session.userId = userBefore;
+  });
+
+  it("T2 AC1: the typed {{offer_price}} and the lead's {{name}} both reach Wasi in params", async () => {
+    const l = await lead();
+    await seed();
+    const r = await send(l.id, "offer", { offer_price: " ₹1,20,000 " });
+    expect(r.status).toBe(200);
+    expect(lastCall().body).toEqual({ to: "919811111111", type: "template", template: "offer", params: { name: "Ravi", offer_price: "₹1,20,000" } });
+  });
+
+  it.each([
+    ["missing", undefined, /\{\{offer_price\}\}: Type a value/],
+    ["blank", { offer_price: "   " }, /\{\{offer_price\}\}: Type a value/],
+    ["on two lines", { offer_price: "₹1,20,000\nafter subsidy" }, /one line/],
+    ["with 5 spaces in a row", { offer_price: "₹1,20,000     only" }, /4 spaces/],
+    ["over 500 characters", { offer_price: "9".repeat(501) }, /500/],
+  ])("T2 AC2: a custom value %s is refused, naming the problem; Wasi not called, nothing stored", async (_label, params, message) => {
+    const l = await lead();
+    await seed();
+    const r = await send(l.id, "offer", params);
+    expect(r.status).toBe(400);
+    expect(String(r.json.error)).toMatch(message);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await db.whatsAppMessage.count({ where: { organizationId: orgId } })).toBe(0);
+  });
+
+  it("T2 AC2: a lead missing a Zeedra value ({{city}}) is refused with the variable named; Wasi not called", async () => {
+    const l = await lead();
+    await seedTemplate({ key: "city_hello", body: "Hello {{name}}, we install in {{city}} every week." });
+    const r = await send(l.id, "city_hello");
+    expect(r.status).toBe(400);
+    expect(String(r.json.error)).toContain("{{city}}");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("T2 AC3: extra param keys are dropped and a typed {{name}} doesn't replace the lead's name", async () => {
+    const l = await lead();
+    await seed();
+    const r = await send(l.id, "offer", { offer_price: "₹99,000", name: "Someone else", extra: "x" });
+    expect(r.status).toBe(200);
+    expect(lastCall().body.params).toEqual({ name: "Ravi", offer_price: "₹99,000" });
+  });
+
+  it("T2 AC4: the thread stores the header, body with values, footer and button labels", async () => {
+    const l = await lead();
+    await seed({
+      headerType: "TEXT",
+      headerText: "Solar offer",
+      footer: "Reply STOP to opt out",
+      buttons: [{ type: "QUICK_REPLY", text: "Book visit" }, { type: "URL", text: "See plans", url: "https://example.com/plans" }],
+    });
+    expect((await send(l.id, "offer", { offer_price: "₹99,000" })).status).toBe(200);
+    const m = await db.whatsAppMessage.findFirstOrThrow({ where: { organizationId: orgId } });
+    expect(m.body).toBe("*Solar offer*\n\nHi Ravi, your solar system now costs ₹99,000 after subsidy. Reply to book.\n\nReply STOP to opt out\n\n[Book visit] [See plans]");
+  });
+
+  it("T2 AC5: a template without its own variables still sends with no params (one click)", async () => {
+    const l = await lead();
+    await seedTemplate({ key: "hello", body: "Hello {{name}}, thanks for choosing {{company}}!", metaTemplateName: "hello", wasiTemplateId: "tpl_hello", wasiStatus: "approved" });
+    const r = await send(l.id, "hello");
+    expect(r.status).toBe(200);
+    expect(lastCall().body).toEqual({ to: "919811111111", type: "template", template: "hello", params: { name: "Ravi", company: "Test Solar" } });
+  });
+
+  it("T2: a lead value typed on two lines (an address) goes to Meta on one line", async () => {
+    await seedTemplate({ key: "addr", body: "Hi {{name}}, see you at {{city}} soon.", metaTemplateName: "addr", wasiTemplateId: "tpl_addr", wasiStatus: "approved" });
+    await sendWhatsApp({ orgId, phone: PHONE, templateKey: "addr", vars: { name: "Ravi", city: "Anna Nagar\n  Chennai" } });
+    expect(lastCall().body.params).toEqual({ name: "Ravi", city: "Anna Nagar Chennai" });
   });
 });

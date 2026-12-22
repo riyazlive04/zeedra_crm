@@ -15,3 +15,7 @@ export const TEMPLATE_SAMPLE_VARS: Record<string, string | number> = {
 
 /** Variables in a body that aren't Zeedra's own (the user's, like {{offer_price}}, or numbered ones): Zeedra has no value for them. */
 export const customVariables = (body: string) => templateVariables(body).filter((v) => !Object.hasOwn(TEMPLATE_SAMPLE_VARS, v));
+
+/** T2: the body's variables that have no usable value; a template with any of them isn't sent (no "-" stand-in). */
+export const missingTemplateValues = (body: string, vars: Record<string, string | number | null | undefined>) =>
+  templateVariables(body).filter((v) => !String(vars[v] ?? "").trim());

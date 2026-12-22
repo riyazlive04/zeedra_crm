@@ -7,6 +7,8 @@ import { leadTemplateVars } from "@/lib/automation/engine";
 import { aiDraftReply, aiEnabled, describeAiError } from "@/lib/ai";
 import { ApiError } from "@/lib/errors";
 import { rateLimit } from "@/lib/rate-limit";
+import { customVariables } from "@/lib/template-vars";
+import { paramValueError, PARAM_VALUE_MAX, VAR_NAME } from "@/lib/template-rules";
 
 /** Inbox: latest message per lead the user can see. */
 export const GET = route(null, async ({ session }) => {
@@ -26,7 +28,17 @@ export const GET = route(null, async ({ session }) => {
 });
 
 const schema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("send"), leadId: z.string(), body: z.string().trim().min(1).max(4096).optional(), templateKey: z.string().optional() }),
+  z.object({
+    action: z.literal("send"),
+    leadId: z.string(),
+    body: z.string().trim().min(1).max(4096).optional(),
+    templateKey: z.string().optional(),
+    /** T2: values typed for the template's own variables ({{offer_price}}); Zeedra's own variables always come from the lead. */
+    params: z
+      .record(z.string().regex(VAR_NAME), z.string().max(PARAM_VALUE_MAX + 100))
+      .refine((r) => Object.keys(r).length <= 100)
+      .optional(),
+  }),
   z.object({ action: z.literal("draft"), leadId: z.string() }),
   z.object({ action: z.literal("markRead"), leadId: z.string() }),
 ]);
@@ -64,6 +76,17 @@ export const POST = route("whatsapp:send", async ({ req, session }) => {
   }
 
   if (!body.body && !body.templateKey) throw new ApiError(400, "Message text or template required");
-  const vars = body.templateKey ? await leadTemplateVars(lead) : undefined;
+  let vars: Record<string, string | number | null | undefined> | undefined;
+  if (body.templateKey) {
+    vars = await leadTemplateVars(lead);
+    const t = await db.messageTemplate.findUnique({ where: { organizationId_key: { organizationId: session.orgId, key: body.templateKey } }, select: { body: true } });
+    // Only the template's own variables are taken from the request; anything else (or a try at {{name}}) is ignored.
+    for (const v of t ? customVariables(t.body) : []) {
+      const value = body.params?.[v] ?? "";
+      const problem = paramValueError(value);
+      if (problem) throw new ApiError(400, `{{${v}}}: ${problem}`);
+      vars[v] = value.trim();
+    }
+  }
   return sendWhatsApp({ orgId: session.orgId, phone: lead.phone, body: body.body, templateKey: body.templateKey, vars, leadId: lead.id, userId: session.userId });
 });
