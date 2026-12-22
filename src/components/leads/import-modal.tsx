@@ -13,7 +13,8 @@ type Result = { created: number; duplicates: number; failed: number; errors: { r
 
 const MAX_FILE = 5 * 1024 * 1024;
 const MAX_COLUMNS = 200;
-const BATCH = 50;
+// Rows per request: without automations a batch is a few bulk queries; with them every lead runs its automations.
+const BATCH = { fast: 100, automations: 5 };
 
 const cellText = (v: unknown): string =>
   v == null ? "" : v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === "boolean" ? (v ? "yes" : "no") : String(v);
@@ -42,6 +43,7 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
   const [rows, setRows] = useState<string[][] | null>(null);
   const [mapping, setMapping] = useState<(ImportTarget | null)[]>([]);
   const [source, setSource] = useState("FACEBOOK");
+  const [automations, setAutomations] = useState(false);
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -79,13 +81,14 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
     setLoading(true);
     setDone(0);
     try {
-      for (let i = 0; i < data.length && !stop.current; i += BATCH) {
-        const r = await api<Result>("/api/leads/import", { body: { rows: [rows[0], ...data.slice(i, i + BATCH)], mapping, source, firstRow: i + 2 } });
+      const size = automations ? BATCH.automations : BATCH.fast;
+      for (let i = 0; i < data.length && !stop.current; i += size) {
+        const r = await api<Result>("/api/leads/import", { body: { rows: [rows[0], ...data.slice(i, i + size)], mapping, source, firstRow: i + 2, automations } });
         total.created += r.created;
         total.duplicates += r.duplicates;
         total.failed += r.failed;
         total.errors = [...total.errors, ...r.errors].slice(0, 50);
-        setDone(Math.min(i + BATCH, data.length));
+        setDone(Math.min(i + size, data.length));
         setResult({ ...total });
       }
       if (stop.current) toast.info("Import stopped", `${total.created} leads were imported before stopping`);
@@ -206,9 +209,18 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
                 ))}
               </select>
             </label>
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5" checked={automations} onChange={(e) => setAutomations(e.target.checked)} />
+              <span>
+                Send the welcome message and run automations for new leads
+                <span className="block text-xs text-slate-500">
+                  Runs your &quot;new lead&quot; automations and WhatsApp flows for every imported lead (welcome message, call tasks). Much slower for big files.
+                </span>
+              </span>
+            </label>
             <p className="text-xs text-slate-500">
-              Duplicates (same phone) are merged into the existing lead. Columns set to &quot;Add to notes&quot; are saved as a note on the lead. Every new lead is scored,
-              assigned and welcomed on WhatsApp by your automations.
+              Every new lead is scored and assigned. Duplicates (same phone) are merged into the existing lead. Columns set to &quot;Add to notes&quot; are saved as a note on
+              the lead.
             </p>
           </>
         )}

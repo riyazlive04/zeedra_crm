@@ -1,18 +1,26 @@
 import "server-only";
 import { db } from "./db";
 
-/** Atomically increments a per-organisation sequence and returns the next value. */
-export async function nextSequence(orgId: string, key: string): Promise<number> {
+/** Atomically increments a per-organisation sequence by `n` (default 1) and returns the last value reserved. */
+export async function nextSequence(orgId: string, key: string, n = 1): Promise<number> {
   const row = await db.counter.upsert({
     where: { organizationId_key: { organizationId: orgId, key } },
-    create: { organizationId: orgId, key, value: 1 },
-    update: { value: { increment: 1 } },
+    create: { organizationId: orgId, key, value: n },
+    update: { value: { increment: n } },
   });
   return row.value;
 }
 
+const leadCode = (n: number) => `LD-${String(n).padStart(5, "0")}`;
+
 export async function nextLeadCode(orgId: string) {
-  return `LD-${String(await nextSequence(orgId, "lead")).padStart(5, "0")}`;
+  return leadCode(await nextSequence(orgId, "lead"));
+}
+
+/** `n` consecutive lead codes reserved in one round trip (bulk import). */
+export async function nextLeadCodes(orgId: string, n: number) {
+  const last = await nextSequence(orgId, "lead", n);
+  return Array.from({ length: n }, (_, i) => leadCode(last - n + 1 + i));
 }
 
 export async function nextQuotationNumber(orgId: string) {

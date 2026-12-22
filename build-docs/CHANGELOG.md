@@ -134,3 +134,4 @@ _(one entry per feature commit)_
 - The scheduled job re-checks every connected or payment-blocked tenant before the lead catch-up (30 s budget, blocked first). Paying now unblocks sends and leads within one run.
 - Notice on the WhatsApp card and as a banner for OWNER/ADMIN: "ends on <date>" from 3 days before; during a block, "sending is paused until payment. Facebook leads still arrive."
 - The CRM trial banner and the new one share one `banners` list in the app shell.
+- Fix: imports timed out (504) on production. New "Send the welcome message and run automations" checkbox, off by default; without it rows are saved in bulk (100 per request, a few queries per batch) with the same scoring, assignment, codes and timeline. With it, 5 rows per request through the normal path.

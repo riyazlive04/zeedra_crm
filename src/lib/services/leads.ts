@@ -5,7 +5,7 @@ import { parseSettings, type OrgSettings } from "../settings";
 import { basicQualification, salesScore } from "../qualification";
 import { sizeSystem } from "../solar/sizing";
 import { normalizePhone, humanize } from "../text";
-import { nextLeadCode } from "../counter";
+import { nextLeadCode, nextLeadCodes } from "../counter";
 import { logActivity, notify } from "../activity";
 import { fireTrigger } from "../automation/engine";
 import { ApiError } from "../errors";
@@ -67,8 +67,12 @@ export async function getLeadForSession(session: Session, id: string) {
   return lead;
 }
 
-async function pickAssignee(orgId: string, s: OrgSettings): Promise<string | null> {
-  if (s.autoAssign === "NONE") return null;
+/**
+ * Loads who can receive new leads once; each call of the returned function picks the next assignee
+ * and remembers it, so a bulk import keeps the round-robin / least-loaded order without more queries.
+ */
+async function assigneePicker(orgId: string, s: OrgSettings): Promise<() => string | null> {
+  if (s.autoAssign === "NONE") return () => null;
   // First touch goes to tele-callers when the company has them, otherwise to field sales.
   for (const role of ["TELECALLER", "FIELD_SALES"] as const) {
     const users = await db.user.findMany({
@@ -77,7 +81,14 @@ async function pickAssignee(orgId: string, s: OrgSettings): Promise<string | nul
       orderBy: { createdAt: "asc" },
     });
     if (!users.length) continue;
-    if (s.autoAssign === "LEAST_LOADED") return users.sort((a, b) => a._count.assignedLeads - b._count.assignedLeads)[0].id;
+    if (s.autoAssign === "LEAST_LOADED") {
+      const load = new Map(users.map((u) => [u.id, u._count.assignedLeads]));
+      return () => {
+        const id = users.map((u) => u.id).sort((a, b) => load.get(a)! - load.get(b)!)[0];
+        load.set(id, load.get(id)! + 1);
+        return id;
+      };
+    }
     // Round-robin: whoever received a lead least recently.
     const last = await db.lead.findMany({
       where: { organizationId: orgId, assignedToId: { in: users.map((u) => u.id) } },
@@ -88,17 +99,21 @@ async function pickAssignee(orgId: string, s: OrgSettings): Promise<string | nul
     // Rank = position in the most-recent-first list; users who never got a lead rank last (best).
     const order = last.map((l) => l.assignedToId);
     const rank = (id: string) => (order.indexOf(id) === -1 ? 1e9 : order.indexOf(id));
-    return users.map((u) => u.id).sort((a, b) => rank(b) - rank(a))[0];
+    return () => {
+      const id = users.map((u) => u.id).sort((a, b) => rank(b) - rank(a))[0];
+      order.unshift(id);
+      return id;
+    };
   }
-  return null;
+  return () => null;
 }
 
-/** Recomputes qualification, score, temperature and sizing; fires automations on changes. */
-export async function requalify(leadId: string, actorId?: string | null): Promise<Lead> {
-  const lead = await db.lead.findUniqueOrThrow({ where: { id: leadId } });
-  const org = await db.organization.findUniqueOrThrow({ where: { id: lead.organizationId }, select: { settings: true } });
-  const s = parseSettings(org.settings);
+type QualifyInput = Parameters<typeof basicQualification>[0] &
+  Pick<Lead, "stage" | "temperature" | "basicQualified"> &
+  Partial<Pick<Lead, "segment" | "roofAreaSqft" | "sanctionedLoadKw" | "phase">>;
 
+/** Qualification, score, temperature, sizing and stage for a lead's data, plus the timeline entries for what changed. */
+export function qualify(lead: QualifyInput, s: OrgSettings) {
   const basic = basicQualification(lead, s);
   const score = salesScore(lead, s, basic);
   const hasEnergyData = Boolean(lead.monthlyBill || lead.monthlyUnits);
@@ -121,52 +136,54 @@ export async function requalify(leadId: string, actorId?: string | null): Promis
   if (basic.status === "DISQUALIFIED" && ["NEW", "CONTACTED", "QUALIFIED"].includes(lead.stage)) stage = "DISQUALIFIED";
   if (basic.status === "QUALIFIED" && ["NEW", "CONTACTED", "DISQUALIFIED"].includes(lead.stage)) stage = "QUALIFIED";
 
-  const updated = await db.lead.update({
-    where: { id: lead.id },
-    data: {
-      basicQualified,
-      basicCheckReason: [...basic.reasons, ...basic.warnings].join(" ") || null,
-      score: score.score,
-      temperature: score.temperature,
-      scoreBreakdown: { breakdown: score.breakdown, nextActions: score.nextActions, missing: basic.missing } as unknown as Prisma.InputJsonValue,
-      recommendedKw: sizing?.recommendedKw ?? null,
-      estimatedCost: sizing?.totalCost ?? null,
-      subsidyAmount: sizing?.subsidy ?? null,
-      stage,
-    },
-  });
+  const data = {
+    basicQualified,
+    basicCheckReason: [...basic.reasons, ...basic.warnings].join(" ") || null,
+    score: score.score,
+    temperature: score.temperature,
+    scoreBreakdown: { breakdown: score.breakdown, nextActions: score.nextActions, missing: basic.missing } as unknown as Prisma.InputJsonValue,
+    recommendedKw: sizing?.recommendedKw ?? null,
+    estimatedCost: sizing?.totalCost ?? null,
+    subsidyAmount: sizing?.subsidy ?? null,
+    stage,
+  };
+  const qualification =
+    lead.basicQualified !== basicQualified && basicQualified !== null
+      ? { title: basicQualified ? "Passed basic qualification" : "Failed basic qualification", body: basicQualified ? basic.warnings.join(" ") || null : basic.reasons.join(" ") }
+      : null;
+  const temperature = lead.temperature !== score.temperature ? { title: `Temperature ${humanize(lead.temperature)} → ${humanize(score.temperature)} (score ${score.score})` } : null;
+  const stageChange = lead.stage !== stage ? { title: stageTitle(lead.stage, stage) } : null;
+  return { data, qualification, temperature, stageChange };
+}
 
-  if (lead.basicQualified !== basicQualified && basicQualified !== null) {
-    await logActivity({
-      orgId: lead.organizationId,
-      leadId: lead.id,
-      userId: actorId,
-      type: "QUALIFICATION",
-      title: basicQualified ? "Passed basic qualification" : "Failed basic qualification",
-      body: basicQualified ? basic.warnings.join(" ") || null : basic.reasons.join(" "),
-    });
+const stageTitle = (from: LeadStage, to: LeadStage) => `Stage ${humanize(from)} → ${humanize(to)}`;
+
+/** Recomputes qualification, score, temperature and sizing; fires automations on changes. */
+export async function requalify(leadId: string, actorId?: string | null): Promise<Lead> {
+  const lead = await db.lead.findUniqueOrThrow({ where: { id: leadId } });
+  const org = await db.organization.findUniqueOrThrow({ where: { id: lead.organizationId }, select: { settings: true } });
+  const q = qualify(lead, parseSettings(org.settings));
+  const { basicQualified, temperature } = q.data;
+  const updated = await db.lead.update({ where: { id: lead.id }, data: q.data });
+
+  if (q.qualification) {
+    await logActivity({ orgId: lead.organizationId, leadId: lead.id, userId: actorId, type: "QUALIFICATION", ...q.qualification });
     await fireTrigger(basicQualified ? "LEAD_QUALIFIED" : "LEAD_DISQUALIFIED", {
       orgId: lead.organizationId,
       leadId: lead.id,
       refKey: `basic:${lead.id}:${basicQualified}`,
     });
   }
-  if (lead.temperature !== score.temperature) {
-    await logActivity({
-      orgId: lead.organizationId,
-      leadId: lead.id,
-      userId: actorId,
-      type: "QUALIFICATION",
-      title: `Temperature ${humanize(lead.temperature)} → ${humanize(score.temperature)} (score ${score.score})`,
-    });
+  if (q.temperature) {
+    await logActivity({ orgId: lead.organizationId, leadId: lead.id, userId: actorId, type: "QUALIFICATION", ...q.temperature });
     await fireTrigger("TEMPERATURE_CHANGED", {
       orgId: lead.organizationId,
       leadId: lead.id,
-      refKey: `temp:${lead.id}:${score.temperature}:${Date.now()}`,
+      refKey: `temp:${lead.id}:${temperature}:${Date.now()}`,
       extra: { previousTemperature: lead.temperature },
     });
   }
-  if (lead.stage !== stage) await onStageChanged(updated, lead.stage, actorId);
+  if (q.stageChange) await onStageChanged(updated, lead.stage, actorId);
   return updated;
 }
 
@@ -176,7 +193,7 @@ export async function onStageChanged(lead: Lead, from: LeadStage, actorId?: stri
     leadId: lead.id,
     userId: actorId,
     type: "STAGE_CHANGE",
-    title: `Stage ${humanize(from)} → ${humanize(lead.stage)}`,
+    title: stageTitle(from, lead.stage),
   });
   await fireTrigger("STAGE_CHANGED", {
     orgId: lead.organizationId,
@@ -238,7 +255,7 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
     const ok = await db.user.count({ where: { id: assignedToId, organizationId: orgId, active: true } });
     if (!ok) assignedToId = null;
   }
-  assignedToId ??= await pickAssignee(orgId, s);
+  assignedToId ??= (await assigneePicker(orgId, s))();
 
   const { assignedToId: _ignored, phone: _p, ...rest } = input;
   void _ignored;
@@ -270,4 +287,95 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
   await fireTrigger("LEAD_CREATED", { orgId, leadId: lead.id, refKey: `created:${lead.id}` });
   const final = await requalify(lead.id, actorId);
   return { lead: final, duplicate: false };
+}
+
+export interface ImportRow {
+  /** Row number in the file, for error messages. */
+  row: number;
+  input: LeadCreateInput;
+  /** Text for an imported note, or "". */
+  note: string;
+}
+
+/**
+ * Bulk import without automations: the same lead, codes, assignment, score and timeline as
+ * createLead, in a fixed number of queries per batch instead of ~14 per lead (each round trip to the
+ * database counts). No triggers fire: no welcome message, tasks or flows. Assignees get one
+ * notification per batch instead of one per lead. A phone already in the org, or earlier in the
+ * batch, is a duplicate: it gets a "Repeat enquiry" entry (and its note) on the existing lead.
+ */
+export async function importLeads(orgId: string, rows: ImportRow[], actorId: string | null) {
+  const errors: { row: number; error: string }[] = [];
+  const valid: (ImportRow & { phone: string })[] = [];
+  for (const r of rows) {
+    const phone = normalizePhone(r.input.phone);
+    if (phone) valid.push({ ...r, phone });
+    else errors.push({ row: r.row, error: "Invalid mobile number" });
+  }
+  const [existing, org] = await Promise.all([
+    db.lead.findMany({ where: { organizationId: orgId, phone: { in: [...new Set(valid.map((r) => r.phone))] } }, select: { id: true, phone: true } }),
+    db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { settings: true } }),
+  ]);
+  const s = parseSettings(org.settings);
+  // Phone → lead id; a phone first seen in this batch is created once, its later rows are duplicates.
+  const known = new Map(existing.map((l) => [l.phone, l.id]));
+  const seen = new Set(known.keys());
+  const fresh: typeof valid = [];
+  const repeats: typeof valid = [];
+  for (const r of valid) {
+    (seen.has(r.phone) ? repeats : fresh).push(r);
+    seen.add(r.phone);
+  }
+
+  const pick = fresh.length ? await assigneePicker(orgId, s) : () => null;
+  const codes = fresh.length ? await nextLeadCodes(orgId, fresh.length) : [];
+  const drafts = fresh.map((r, i) => {
+    const { assignedToId: _a, phone: _p, ...rest } = r.input;
+    void _a;
+    void _p;
+    const base = {
+      ...rest,
+      organizationId: orgId,
+      code: codes[i],
+      phone: r.phone,
+      altPhone: r.input.altPhone ? normalizePhone(r.input.altPhone) : null,
+      state: r.input.state ?? s.state,
+      assignedToId: pick(),
+      createdById: actorId,
+      sitePinned: false,
+    };
+    return { r, base, q: qualify({ ...base, stage: "NEW", temperature: "COLD", basicQualified: null }, s) };
+  });
+
+  return db.$transaction(
+    async (tx) => {
+      const created = drafts.length ? await tx.lead.createManyAndReturn({ data: drafts.map((d) => ({ ...d.base, ...d.q.data })), select: { id: true, phone: true, assignedToId: true } }) : [];
+      for (const l of created) known.set(l.phone, l.id);
+      const activities: Prisma.ActivityCreateManyInput[] = [];
+      const add = (leadId: string, type: Prisma.ActivityCreateManyInput["type"], title: string, body?: string | null) =>
+        activities.push({ organizationId: orgId, leadId, userId: actorId, type, title, body: body ?? null });
+      drafts.forEach((d) => {
+        const id = known.get(d.base.phone)!;
+        add(id, "SYSTEM", `Lead created from ${humanize(d.base.source ?? "OTHER")}`);
+        if (d.q.qualification) add(id, "QUALIFICATION", d.q.qualification.title, d.q.qualification.body);
+        if (d.q.temperature) add(id, "QUALIFICATION", d.q.temperature.title);
+        if (d.q.stageChange) add(id, "STAGE_CHANGE", d.q.stageChange.title);
+        if (d.r.note) add(id, "NOTE", "Note (imported)", d.r.note);
+      });
+      for (const r of repeats) {
+        const id = known.get(r.phone)!;
+        add(id, "SYSTEM", `Repeat enquiry via ${humanize(r.input.source ?? "OTHER")}`, r.input.campaign ? `Campaign: ${r.input.campaign}` : null);
+        if (r.note) add(id, "NOTE", "Note (imported)", r.note);
+      }
+      if (activities.length) await tx.activity.createMany({ data: activities });
+      const perAssignee = new Map<string, number>();
+      for (const l of created) if (l.assignedToId) perAssignee.set(l.assignedToId, (perAssignee.get(l.assignedToId) ?? 0) + 1);
+      if (perAssignee.size)
+        await tx.notification.createMany({
+          data: [...perAssignee].map(([userId, n]) => ({ organizationId: orgId, userId, title: n === 1 ? "New lead assigned to you" : `${n} new leads assigned to you`, body: "From an import", href: "/leads" })),
+        });
+      return { created: created.length, duplicates: repeats.length, errors };
+    },
+    { timeout: 30_000 },
+  );
 }

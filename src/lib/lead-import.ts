@@ -66,6 +66,8 @@ export const importSchema = z
     source: z.enum(SOURCES).catch("OTHER"),
     /** Row number in the file of this batch's first data row (the header is row 1), for error messages. */
     firstRow: z.number().int().min(2).max(MAX_IMPORT_ROWS + 1).default(2),
+    /** Run "lead created" automations (welcome message, tasks, flows) for each new lead. Off: bulk insert, no triggers. */
+    automations: z.boolean().default(false),
   })
   .superRefine((b, ctx) => {
     if (b.mapping.length !== b.rows[0]?.length) ctx.addIssue({ code: "custom", path: ["mapping"], message: "The column matching doesn't fit this file. Choose the file again." });
