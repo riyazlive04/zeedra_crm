@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "./db";
 import { open, seal, secretBoxConfigured } from "./secret-box";
 import { audit } from "./activity";
+import { ApiError } from "./errors";
 
 // Wasi (https://wasi.sirahagents.com) is the WhatsApp gateway; contract in build-docs/wasi-handover.md.
 // Connecting: startConnect → tenant on Wasi (popup) → GET /api/wasi/callback → completeConnect.
@@ -208,4 +209,48 @@ export async function refreshAccount(orgId: string) {
       ...(a.data.quality_rating !== undefined ? { wasiQualityRating: a.data.quality_rating } : {}),
     },
   });
+}
+
+export type AccountLinkPurpose = "facebook_pages" | "pay";
+const accountLink = z.object({ url: z.string().url().startsWith("https://"), expires_at: z.string().nullish() });
+const WASI_UNREACHABLE = "Wasi could not be reached. Try again in a few minutes.";
+const LINK_ERRORS: Record<string, string> = {
+  social_not_enabled: "Facebook leads aren't switched on for this account yet. Contact support.",
+  lead_ads_unavailable: "Connecting Facebook Pages isn't available right now. Try later.",
+  no_plan: "Your WhatsApp account has no plan yet. Contact support.",
+};
+const FLAGGED_MESSAGE = {
+  reconnect_needed: "Wasi no longer accepts this connection. Reconnect WhatsApp above.",
+  payment_needed: "Your WhatsApp plan needs payment. Use Pay now in the WhatsApp card above.",
+} as const;
+
+/**
+ * A one-time Wasi page for this tenant that needs no Wasi login (developers page, "Account links"): connect
+ * Facebook Pages, or pay. Single-use, 30 minutes; the token is in the url's # fragment, so the url is passed on
+ * unchanged. Never stored or logged. Failures throw an ApiError with a message for the tenant (never 401: the
+ * client reads that as "log in again").
+ */
+export async function createAccountLink(orgId: string, purpose: AccountLinkPurpose): Promise<{ url: string; expiresAt: string | null }> {
+  const flag = async (status: keyof typeof FLAGGED_MESSAGE) => {
+    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: status } });
+    return new ApiError(409, FLAGGED_MESSAGE[status]);
+  };
+  let r: Awaited<ReturnType<typeof wasiRequest>>;
+  try {
+    r = await wasiRequest(orgId, "POST", "/api/v1/account/links", { purpose });
+  } catch (e) {
+    if (e instanceof WasiKeyError) throw await flag("reconnect_needed");
+    console.error("[wasi] account link unreachable", orgId, purpose, e instanceof Error ? e.name : "error");
+    throw new ApiError(502, WASI_UNREACHABLE);
+  }
+  const flagged = statusFromHttp(r.status);
+  if (flagged) throw await flag(flagged);
+  const code = (r.data as { error?: { code?: unknown } } | null)?.error?.code;
+  if (!r.ok && typeof code === "string" && LINK_ERRORS[code]) throw new ApiError(r.status === 403 ? 403 : 409, LINK_ERRORS[code]);
+  const link = accountLink.safeParse(r.data);
+  if (!r.ok || !link.success) {
+    console.error("[wasi] account link failed", orgId, purpose, r.status, typeof code === "string" ? code : "");
+    throw new ApiError(502, WASI_UNREACHABLE);
+  }
+  return { url: link.data.url, expiresAt: link.data.expires_at ?? null };
 }

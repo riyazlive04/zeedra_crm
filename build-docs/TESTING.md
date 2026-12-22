@@ -155,3 +155,8 @@
 - All passed on the first run. Mutation check: removing the one-column-per-field rule fails AC5 "a field twice". Removing the BOM strip didn't fail: `File.text()` already drops it, so the strip was removed as dead code.
 - AC3 (Import disabled until Name and Phone are matched) checked by code reading only: the connected Chrome couldn't reach the local server.
 - CRM 389/389 (24 files); `tsc` clean.
+
+## fix(facebook-leads) wasi-account-links (2026-12-22)
+- `tests/wasi-account-links.test.ts`, 16 tests mapped to AC1–AC5 of `features/wasi-account-links.md`: purpose + tenant key sent; url returned and opened unchanged (fragment kept); each Wasi error's message; 401/402 set `wasiStatus` and never answer 401; non-https url → 502; no log contains the link; blocked pop-up creates no link; card has no Wasi-app link.
+- All passed first run. Regression: full suite 405/405 passed (worktree on origin/main 24731fd). `tsc --noEmit` clean.
+- Not tested automatically: the real Wasi/Facebook page in a browser (needs a tenant key).

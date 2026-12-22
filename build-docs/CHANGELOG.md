@@ -115,3 +115,8 @@ _(one entry per feature commit)_
 - After choosing a file, each column is shown with sample values and a dropdown: a lead field, "Don't import" or "Add to notes", pre-filled with a guess.
 - Fix: a notes column was matched but discarded; notes columns are now saved as a note on the lead.
 - The API takes JSON rows + matching (body ≤ 10 MB); the multipart CSV upload is removed.
+
+## fix(facebook-leads): connect Pages and pay through one-time Wasi links (2026-12-22)
+- "Connect Facebook Pages" was a link to Wasi's app, which needs a Wasi login and since 2026-12-22 has no Pages button (dead end; KL Solar Tecj couldn't connect). It is now a button: `POST /api/wasi/account-link` → Wasi `POST /api/v1/account/links {purpose}` → url opened as-is in a new tab; "Import recent leads" runs once when the tenant returns.
+- "Pay now" on the WhatsApp card uses the same flow with `purpose: "pay"` (works while Wasi answers 402).
+- Wasi errors shown in plain words (403 social_not_enabled, 409 lead_ads_unavailable, 409 no_plan, 401, 402, network). The link is never stored or logged.

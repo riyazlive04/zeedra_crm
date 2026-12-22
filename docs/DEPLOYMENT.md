@@ -50,7 +50,7 @@ This release removes the CRM's own Facebook Lead Ads connection (Page token, `/a
 - [ ] Register the first workspace at `/register`, then invite the team (Settings → Team)
 - [ ] Settings → Pricing: your tariff, price slabs, state subsidy and panel/inverter brands
 - [ ] Settings → Integrations: WhatsApp, the API key for ad platforms, and the landing-page link
-- [ ] Facebook & Instagram leads: each tenant connects their Facebook Pages in Wasi (Settings → Integrations → **Connect Facebook Pages**, `https://wasi.sirahagents.com/app`)
+- [ ] Facebook & Instagram leads: each tenant connects their Facebook Pages in Wasi (Settings → Integrations → **Connect Facebook Pages**, a one-time link with no Wasi login)
 - [ ] Each salesperson connects Google Calendar from their profile
 - [ ] The scheduler is calling `/api/cron/run` (check the "Ran N times" counter on reminder automations)
 - [ ] Back up Postgres daily (e.g. `pg_dump` cron, or managed backups)

@@ -7,7 +7,7 @@ Facebook and Instagram lead-form submissions arrive through Wasi, which holds Me
 - **`lead.received`** (W3) → `createLead(orgId, mapped fields, source "FACEBOOK")`, reusing `mapMetaFields` from `src/lib/meta-lead-fields.ts`. De-duplicated by the Wasi lead id.
 - **Backfill and catch-up:** `GET /api/v1/leads?since=<cursor>`, called on connect and by `/api/cron/run`. The cursor (`next_since`) is stored on the org; null means caught up.
 - **Connecting Pages:**
-  - Until Wasi offers it inside the partner flow, Settings links to Wasi's "Connect Facebook Pages". This is the one place a tenant still visits Wasi, raised with the Wasi session.
+  - Settings → "Connect Facebook Pages" opens a one-time Wasi link with no Wasi login (`POST /api/v1/account/links`, see [wasi-account-links](wasi-account-links.md)).
 - **Retire** `connectMetaPage`, `/api/webhooks/meta-leads`, `syncAllMetaLeads` and the `metaPage*` fields:
   - Done only after a tenant's Pages are connected in Wasi, so no leads are missed.
   - Migration: keep the `MetaLead` history, and clear the tokens.
@@ -41,7 +41,7 @@ Facebook and Instagram lead-form submissions arrive through Wasi, which holds Me
   - `importAllWasiLeads(deadline)`: every org with `wasiStatus = "connected"`. Called from `/api/cron/run` last, after automations, nurture and the event purge, with a deadline 200 s after the cron starts (`maxDuration` is 300). Orgs aren't started after the deadline (`wasiLeadsDeferred`), and later pages stop there. The next run resumes from the stored cursor.
 - Webhook: `case "lead.received"` in `src/app/api/webhooks/wasi/[orgId]/route.ts` reads `data.lead` (or `data` itself); 400 only without an id.
 - `POST /api/integrations/facebook-leads` (`settings:manage`): "Import recent leads". 400 when no Wasi account is connected.
-- Settings: `FacebookLeadsCard` (link "Connect Facebook Pages" → `https://wasi.sirahagents.com/app`, new tab; count imported; last import; 5 recent skips with reasons; import button).
+- Settings: `FacebookLeadsCard` (button "Connect Facebook Pages" → one-time link, import once on return; count imported; last import; 5 recent skips with reasons; import button).
 - Cursor cleared on Wasi connect and disconnect (`src/lib/wasi.ts`), since another Wasi account's cursor could skip leads.
 - Retired: `src/lib/services/meta-leads.ts`, `/api/webhooks/meta-leads`, `/api/integrations/meta`, `MetaLeadsCard`, `metaPageId`/`metaPageName`/`metaPageToken` (+ index). `MetaLead` history and `metaLeadsSyncedAt` kept. Migration `20261221050000_wasi_leads`.
 - **Changed from the design:** no backfill on connect. The scheduler or the Settings button catches up.

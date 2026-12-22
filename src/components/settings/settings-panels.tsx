@@ -12,6 +12,7 @@ import { TEMPLATE_SAMPLE_VARS } from "@/lib/template-vars";
 import { Modal } from "../modal";
 import { NumberInput, Segmented, YesNo } from "../form-controls";
 import { api } from "@/lib/client";
+import { openWasiLink } from "@/lib/wasi-account-link";
 import { useToast } from "../toast";
 import type { OrgSettings } from "@/lib/settings";
 import { ROLE_LABEL } from "@/lib/rbac";
@@ -971,7 +972,23 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
   const toast = useToast();
   const [connecting, setConnecting] = useState<null | (() => void)>(null);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [paying, setPaying] = useState(false);
   const w = whatsapp.wasi;
+
+  async function payNow() {
+    setPaying(true);
+    try {
+      await openWasiLink("pay", () => {
+        api("/api/whatsapp/status")
+          .catch(() => {})
+          .finally(() => router.refresh());
+      });
+    } catch (e) {
+      toast.error("Pay now", e instanceof Error ? e.message : undefined);
+    } finally {
+      setPaying(false);
+    }
+  }
 
   // Ask Wasi for the current number name, quality and status (a cancelled key or unpaid plan shows here).
   useEffect(() => {
@@ -1110,9 +1127,9 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
             {w.status === "payment_needed" && (
               <div className="rounded-lg bg-amber-50 p-3 text-amber-800">
                 Your WhatsApp plan needs payment. Messages will fail until it is paid.{" "}
-                <a className="font-medium underline" href={WASI_APP_URL} target="_blank" rel="noopener noreferrer">
-                  Pay now
-                </a>
+                <button type="button" className="font-medium underline disabled:opacity-60" onClick={payNow} disabled={paying}>
+                  {paying ? "Opening…" : "Pay now"}
+                </button>
               </div>
             )}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1141,10 +1158,10 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
   );
 }
 
-/** Facebook & Instagram lead forms: Pages are connected in Wasi; leads arrive by webhook and scheduled catch-up. */
+/** Facebook & Instagram lead forms: Pages are connected through a one-time Wasi link; leads arrive by webhook and scheduled catch-up. */
 const LEAD_IMPORT_ERROR: Record<string, string> = {
   reconnect_needed: "Wasi no longer accepts this connection. Reconnect WhatsApp above.",
-  payment_needed: "Your Wasi plan needs payment. Renew it in Wasi.",
+  payment_needed: "Your WhatsApp plan needs payment. Use Pay now in the WhatsApp card above.",
   not_enabled: "Lead forms aren't switched on for your Wasi account yet.",
   unavailable: "Wasi could not be reached. Try again in a few minutes.",
 };
@@ -1153,6 +1170,18 @@ function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+
+  async function connectPages() {
+    setConnecting(true);
+    try {
+      await openWasiLink("facebook_pages", importNow);
+    } catch (e) {
+      toast.error("Connect Facebook Pages", e instanceof Error ? e.message : undefined);
+    } finally {
+      setConnecting(false);
+    }
+  }
 
   async function importNow() {
     setBusy(true);
@@ -1173,11 +1202,10 @@ function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
       <CardHeader title="Facebook & Instagram leads" subtitle="Every lead-form submission becomes a lead, assigned and followed up automatically" icon={<Globe className="h-4 w-4" />} />
       <div className="space-y-4 p-5">
         <p className="text-xs leading-relaxed text-slate-600">
-          Your Facebook Pages are connected in Wasi, the same account as WhatsApp. New submissions arrive instantly; anything missed is imported by the scheduler.{" "}
-          <a href={WASI_APP_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-sun-700 hover:underline">
-            Connect Facebook Pages
-          </a>{" "}
-          (opens Wasi in a new tab).
+          Connect the Facebook Pages whose lead forms should come here. They use the same account as WhatsApp. New submissions arrive instantly; anything missed is imported by the scheduler.
+        </p>
+        <p className="text-xs leading-relaxed text-slate-600">
+          When Facebook opens, log in to Facebook as a full admin of the Page and allow every permission Facebook asks for. Then come back to this tab: recent leads are imported straight away.
         </p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
           <span>
@@ -1199,6 +1227,9 @@ function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
         )}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {!leads.connected && <span className="text-xs text-slate-500">Connect WhatsApp above first.</span>}
+          <Button onClick={connectPages} loading={connecting} disabled={!leads.connected}>
+            <Globe className="h-4 w-4" /> Connect Facebook Pages
+          </Button>
           <Button onClick={importNow} loading={busy} disabled={!leads.connected}>
             <RefreshCw className="h-4 w-4" /> Import recent leads
           </Button>
