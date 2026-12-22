@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateValuesFields, valuesComplete } from "../whatsapp/template-values-fields";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -134,6 +135,8 @@ function BroadcastsTab({ canEdit, templates, flows }: { canEdit: boolean; templa
   const [name, setName] = useState("");
   const [mode, setMode] = useState<"template" | "flow">("template");
   const [templateKey, setTemplateKey] = useState(templates[0]?.key ?? "");
+  const [params, setParams] = useState<Record<string, string>>({}); // T3: values for the template's own variables
+  const [triedSend, setTriedSend] = useState(false);
   const [flowId, setFlowId] = useState(flows[0]?.id ?? "");
   const [audience, setAudience] = useState<Audience>({ stage: [], temperature: [], segment: [], source: [], city: "", minBill: null });
   const [preview, setPreview] = useState<{ count: number; optedOut: number; sample: { name: string; code: string }[] } | null>(null);
@@ -170,13 +173,15 @@ function BroadcastsTab({ canEdit, templates, flows }: { canEdit: boolean; templa
     if (!name.trim()) return toast.error("Give the broadcast a name");
     if (!preview?.count) return toast.error("No opted-in leads match this audience");
     if (mode === "template" && !templateKey) return toast.error("Pick a template to send");
+    setTriedSend(true);
+    if (mode === "template" && !valuesComplete(templates.find((t) => t.key === templateKey)?.body ?? "", params)) return toast.error("Fill in the template's values");
     if (mode === "flow" && !flowId) return toast.error("Pick a flow to start");
     if (when && new Date(when).getTime() < Date.now() - 60_000) return toast.error("That time has already passed", "Pick a future time, or clear it to send now.");
     if (!confirm(`Send to ${preview.count} lead(s)${when ? ` on ${new Date(when).toLocaleString("en-IN")}` : " now"}?`)) return;
     setSending(true);
     try {
       const r = await api<{ total: number }>("/api/broadcasts", {
-        body: { name, templateKey: mode === "template" ? templateKey : null, flowId: mode === "flow" ? flowId : null, audience: { ...audience, minBill: audience.minBill || null }, scheduledAt: when ? new Date(when).toISOString() : null },
+        body: { name, templateKey: mode === "template" ? templateKey : null, params: mode === "template" ? params : undefined, flowId: mode === "flow" ? flowId : null, audience: { ...audience, minBill: audience.minBill || null }, scheduledAt: when ? new Date(when).toISOString() : null },
       });
       toast.success(
         when ? "Broadcast scheduled" : "Broadcast sending",
@@ -208,6 +213,11 @@ function BroadcastsTab({ canEdit, templates, flows }: { canEdit: boolean; templa
                 {templates.map((t) => <option key={t.key} value={t.key}>{t.name}{t.wasiStatus === "approved" ? " ✓" : ""}</option>)}
               </select>
               {tpl && <p className="mt-2 whitespace-pre-wrap rounded-lg bg-[#e5ddd5] p-2 text-xs text-slate-700"><span className="block rounded-md bg-white p-2">{tpl.body}</span></p>}
+              {tpl && (
+                <div className="mt-2">
+                  <TemplateValuesFields body={tpl.body} values={params} onChange={setParams} showErrors={triedSend} hint="Same value for every lead in this broadcast. Each lead's own details are filled in automatically." />
+                </div>
+              )}
               {tpl && (tpl.wasiStatus === "paused" || tpl.wasiStatus === "disabled" ? (
                 <p className="mt-1 text-xs text-rose-700">This template is {tpl.wasiStatus} by WhatsApp, so it can&apos;t be sent. Pick another one.</p>
               ) : tpl.wasiStatus !== "approved" && <p className="mt-1 text-xs text-amber-700">Not Meta-approved: it will only reach leads who messaged you in the last 24 h.</p>)}

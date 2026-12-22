@@ -6,8 +6,8 @@ import { ApiError } from "@/lib/errors";
 import { audienceWhere, parseGraph, runNurture } from "@/lib/nurture/engine";
 import { validateFlow } from "@/lib/nurture/types";
 import { audienceSchema } from "@/lib/nurture/schema";
-import { CUSTOM_VARIABLES_BLOCKED, templateBlockedReason } from "@/lib/wasi-templates";
-import { customVariables } from "@/lib/template-vars";
+import { ownValues } from "@/lib/template-rules";
+import { assertTemplateValues, templateBlockedReason } from "@/lib/wasi-templates";
 
 export const GET = route(null, async ({ session }) => {
   const list = await db.broadcast.findMany({ where: { organizationId: session.orgId }, orderBy: { createdAt: "desc" }, take: 100, omit: { queue: true } });
@@ -22,6 +22,8 @@ export const GET = route(null, async ({ session }) => {
 const createSchema = z.object({
   name: z.string().trim().min(1).max(120),
   templateKey: z.string().nullable().optional(),
+  /** T3: fixed values for the template's own variables, the same for every recipient. */
+  params: z.record(z.string().max(600)).optional(),
   flowId: z.string().nullable().optional(),
   audience: audienceSchema,
   scheduledAt: z.string().datetime().nullable().optional(),
@@ -35,7 +37,7 @@ export const POST = route("automations:manage", async ({ req, session }) => {
     if (!t) throw new ApiError(400, "Template not found or inactive");
     const blocked = templateBlockedReason(t);
     if (blocked) throw new ApiError(400, blocked);
-    if (customVariables(t.body).length) throw new ApiError(400, CUSTOM_VARIABLES_BLOCKED);
+    await assertTemplateValues(session.orgId, [{ templateKey: t.key, params: input.params }], "Template not found or inactive");
   }
   if (input.flowId) {
     const flow = await db.flow.findFirst({ where: { organizationId: session.orgId, id: input.flowId } });
@@ -51,6 +53,7 @@ export const POST = route("automations:manage", async ({ req, session }) => {
       organizationId: session.orgId,
       name: input.name,
       templateKey: input.templateKey ?? null,
+      params: input.templateKey ? ownValues(input.params) : undefined,
       flowId: input.flowId ?? null,
       audience: input.audience as unknown as Prisma.InputJsonValue,
       scheduledAt: when,

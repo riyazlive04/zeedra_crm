@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateValuesFields } from "./whatsapp/template-values-fields";
 import { TimeAgo } from "./time-ago";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -53,7 +54,7 @@ function describeDelay(m: number) {
   return `${m} min`;
 }
 
-export function AutomationsBoard({ rules, templates, errors }: { rules: Rule[]; templates: { key: string; name: string }[]; errors: { ruleId: string; detail: string | null; createdAt: string }[] }) {
+export function AutomationsBoard({ rules, templates, errors }: { rules: Rule[]; templates: { key: string; name: string; body: string }[]; errors: { ruleId: string; detail: string | null; createdAt: string }[] }) {
   const router = useRouter();
   const toast = useToast();
   const [editing, setEditing] = useState<Rule | "new" | null>(null);
@@ -159,7 +160,7 @@ export function AutomationsBoard({ rules, templates, errors }: { rules: Rule[]; 
   );
 }
 
-function RuleEditor({ rule, templates, onClose }: { rule: Rule | null; templates: { key: string; name: string }[]; onClose: () => void }) {
+function RuleEditor({ rule, templates, onClose }: { rule: Rule | null; templates: { key: string; name: string; body: string }[]; onClose: () => void }) {
   const router = useRouter();
   const toast = useToast();
   const [name, setName] = useState(rule?.name ?? "");
@@ -356,6 +357,17 @@ function RuleEditor({ rule, templates, onClose }: { rule: Rule | null; templates
                       </option>
                     ))}
                   </select>
+                )}
+                {a.type === "SEND_WHATSAPP" && (
+                  <div className="basis-full">
+                    <TemplateValuesFields
+                      body={templates.find((t) => t.key === a.templateKey)?.body ?? ""}
+                      values={a.params}
+                      onChange={(params) => setAction(i, { ...a, params })}
+                      inputClassName="input h-8 text-xs"
+                      hint="Same value for every lead. The lead's own details are filled in automatically."
+                    />
+                  </div>
                 )}
                 {(a.type === "CREATE_TASK" || a.type === "NOTIFY_ASSIGNEE" || a.type === "NOTIFY_MANAGERS") && (
                   <input className="input h-8 flex-1 text-xs" value={a.title} onChange={(e) => setAction(i, { ...a, title: e.target.value })} />

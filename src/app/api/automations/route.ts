@@ -3,7 +3,7 @@ import { route, parseBody } from "@/lib/api";
 import { db } from "@/lib/db";
 import { TRIGGERS } from "@/lib/automation/types";
 import { ApiError } from "@/lib/errors";
-import { assertAutomatable } from "@/lib/wasi-templates";
+import { assertTemplateValues } from "@/lib/wasi-templates";
 import { ruleSchema } from "./schema";
 
 export const GET = route(null, async ({ session }) => {
@@ -20,7 +20,7 @@ export const POST = route("automations:manage", async ({ req, session }) => {
   const body = await parseBody(req, ruleSchema);
   if (TRIGGERS[body.trigger].kind === "schedule" && body.delayMinutes < 5)
     throw new ApiError(400, "Scheduled triggers need a time window of at least 5 minutes");
-  await assertAutomatable(session.orgId, body.actions.flatMap((a) => (a.type === "SEND_WHATSAPP" ? [a.templateKey] : [])), "One of the selected WhatsApp templates does not exist");
+  await assertTemplateValues(session.orgId, body.actions.flatMap((a) => (a.type === "SEND_WHATSAPP" ? [{ templateKey: a.templateKey, params: a.params }] : [])), "One of the selected WhatsApp templates does not exist");
   return db.automationRule.create({
     data: {
       ...body,

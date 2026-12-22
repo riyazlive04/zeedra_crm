@@ -11,7 +11,7 @@ export const conditionSchema = z.object({
 });
 
 export const actionSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("SEND_WHATSAPP"), templateKey: z.string().min(1) }),
+  z.object({ type: z.literal("SEND_WHATSAPP"), templateKey: z.string().min(1), params: z.record(z.string().max(600)).optional() }),
   z.object({ type: z.literal("CREATE_TASK"), title: z.string().min(2).max(120), dueInHours: z.number().min(0).max(720), priority: z.enum(["LOW", "NORMAL", "HIGH"]).optional() }),
   z.object({ type: z.literal("NOTIFY_ASSIGNEE"), title: z.string().min(2).max(120) }),
   z.object({ type: z.literal("NOTIFY_MANAGERS"), title: z.string().min(2).max(120) }),

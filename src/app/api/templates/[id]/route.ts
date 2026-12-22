@@ -1,7 +1,7 @@
 import { route } from "@/lib/api";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { deleteWasiTemplate, httpFor, publicTemplate, submitTemplate, toWasiName } from "@/lib/wasi-templates";
+import { deleteWasiTemplate, httpFor, notifyUnfilledSteps, publicTemplate, submitTemplate, toWasiName } from "@/lib/wasi-templates";
 import { assertContent, assertWasiName, contentChanged, contentData, nextContent, notConnected, readTemplateRequest, templateSchema } from "../schema";
 
 type P = { id: string };
@@ -19,11 +19,16 @@ export const PATCH = route<P>("templates:manage", async ({ req, session, params 
   if (!t) throw new ApiError(404, "Template not found");
   const content = nextContent(t, input, file);
   const changed = contentChanged(t, content);
+  const save = async () => {
+    const saved = await db.messageTemplate.update({ where: { id: t.id }, data });
+    if (saved.body !== t.body) await notifyUnfilledSteps(session.orgId, saved);
+    return saved;
+  };
   const data = { name: input.name, category: input.category, metaTemplateName: input.metaTemplateName, language: input.language, active: input.active, ...contentData(content, t) };
   const org = await db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { wasiStatus: true } });
   if (!org.wasiStatus) {
     if (changed) assertContent(content, { wasi: false });
-    return publicTemplate(await db.messageTemplate.update({ where: { id: t.id }, data }));
+    return publicTemplate(await save());
   }
 
   const next = {
@@ -42,9 +47,9 @@ export const PATCH = route<P>("templates:manage", async ({ req, session, params 
     if (org.wasiStatus !== "connected") throw new ApiError(409, "WhatsApp needs attention in Settings, Integrations, before this template's content can change.");
     const r = await submitTemplate(session.orgId, next);
     if (r.error) throw new ApiError(r.template.wasiStatus === "missing" ? 409 : 400, r.error);
-    return publicTemplate(await db.messageTemplate.update({ where: { id: t.id }, data }));
+    return publicTemplate(await save());
   }
-  const saved = await db.messageTemplate.update({ where: { id: t.id }, data });
+  const saved = await save();
   if (saved.wasiTemplateId || !saved.active) return publicTemplate(saved);
   if (org.wasiStatus !== "connected") return { ...publicTemplate(saved), wasiError: notConnected };
   const r = await submitTemplate(session.orgId, saved);

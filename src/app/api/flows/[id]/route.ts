@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { sanitizeGraph, validateFlow, type FlowGraph } from "@/lib/nurture/types";
 import { parseGraph, stopRunsOnMissingSteps } from "@/lib/nurture/engine";
-import { assertAutomatable } from "@/lib/wasi-templates";
+import { assertTemplateValues } from "@/lib/wasi-templates";
 
 type P = { id: string };
 
@@ -43,8 +43,9 @@ export const PATCH = route<P>("automations:manage", async ({ req, session, param
     if (issues.length) throw new ApiError(400, `Fix before activating: ${issues.join("; ")}`);
   }
   // Templates referenced by message nodes must exist in this org.
-  const keys = graph.nodes.flatMap((n) => (n.data.kind === "message" && n.data.templateKey ? [n.data.templateKey] : []));
-  await assertAutomatable(session.orgId, keys, "A message step uses a template that no longer exists");
+  // T3: and, once the flow runs, each template's own variables need their fixed value (a draft may still be missing them).
+  const steps = graph.nodes.flatMap((n) => (n.data.kind === "message" && n.data.templateKey ? [{ templateKey: n.data.templateKey, params: n.data.params }] : []));
+  await assertTemplateValues(session.orgId, steps, "A message step uses a template that no longer exists", { values: input.active ?? flow.active });
   const updated = await db.flow.update({
     where: { id: flow.id },
     data: {

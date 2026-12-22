@@ -4,14 +4,13 @@ import { useEffect, useRef, useState } from "react";
 import { format, isSameDay } from "date-fns";
 import { Send, Sparkles, Check, CheckCheck, AlertCircle, Bot, FileText, ExternalLink, Download, Film, Mic, Image as ImageIcon } from "lucide-react";
 import clsx from "clsx";
-import { Button, Field } from "../ui";
+import { Button } from "../ui";
 import { Modal } from "../modal";
 import { api } from "@/lib/client";
 import { useToast } from "../toast";
 import { isInlineImage } from "@/lib/media-inline";
 import { customVariables } from "@/lib/template-vars";
-import { paramValueError } from "@/lib/template-rules";
-import { humanize } from "@/lib/text";
+import { TemplateValuesFields, valuesComplete } from "./template-values-fields";
 
 /** A template the thread can send; `body` tells which of its variables someone has to type (T2). */
 export interface SendTemplate {
@@ -264,8 +263,7 @@ function TemplateValues({ template, sending, onClose, onSend }: { template: Send
   const vars = customVariables(template.body);
   const [values, setValues] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
-  const errors = Object.fromEntries(vars.map((v) => [v, paramValueError(values[v] ?? "")]));
-  const ok = vars.every((v) => !errors[v]);
+  const ok = valuesComplete(template.body, values);
   // Typed values replace their variables; Zeedra's own stay as {{name}} until the server fills them from the lead.
   const submit = () => {
     setTried(true);
@@ -294,17 +292,7 @@ function TemplateValues({ template, sending, onClose, onSend }: { template: Send
           submit();
         }}
       >
-        {vars.map((v, i) => (
-          <Field key={v} label={humanize(v)} error={tried ? errors[v] : null}>
-            <input
-              className="input"
-              autoFocus={i === 0}
-              value={values[v] ?? ""}
-              aria-invalid={tried && !!errors[v]}
-              onChange={(e) => setValues({ ...values, [v]: e.target.value })}
-            />
-          </Field>
-        ))}
+        <TemplateValuesFields body={template.body} values={values} onChange={setValues} showErrors={tried} autoFocus />
         <button type="submit" hidden />
       </form>
       <div className="mt-4 rounded-lg p-3" style={{ backgroundColor: "#efeae2" }}>

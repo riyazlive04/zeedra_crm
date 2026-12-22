@@ -32,7 +32,8 @@ import { toWasiName } from "@/lib/wasi-templates";
 import { completeConnect, startConnect } from "@/lib/wasi";
 import { POST as broadcastRoute } from "@/app/api/broadcasts/route";
 import { POST as whatsappRoute } from "@/app/api/whatsapp/route";
-import { runNurture } from "@/lib/nurture/engine";
+import { runNurture, startFlow } from "@/lib/nurture/engine";
+import { fireTrigger } from "@/lib/automation/engine";
 // T1 template builder (build-docs/features/template-builder.md, Contract).
 import { GET as headerRoute } from "@/app/api/templates/[id]/header/route";
 import { POST as automationCreateRoute } from "@/app/api/automations/route";
@@ -1027,49 +1028,6 @@ describe("T1 Contract: sending and pickers with custom variables", () => {
     await expect(sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { offer_price: "₹99,000" } })).rejects.toMatchObject({ status: 400, message: expect.stringContaining("{{name}}") });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  const OWN_VARS = /own variables/;
-  it("T1 Contract: the automations save API (create and edit) refuses a template with custom variables", async () => {
-    await seedOffer();
-    await seedTemplate({ key: "plain" });
-    const rule = (templateKey: string) => ({ name: "Offer rule", trigger: "LEAD_CREATED", actions: [{ type: "SEND_WHATSAPP", templateKey }] });
-    const refused = await automationCreateRoute(req("/api/automations", "POST", rule("offer")), { params: Promise.resolve({}) });
-    expect(refused.status).toBe(400);
-    expect(((await refused.json()) as { error: string }).error).toMatch(OWN_VARS);
-    expect(await db.automationRule.count({ where: { organizationId: orgId } })).toBe(0);
-    const ok = await automationCreateRoute(req("/api/automations", "POST", rule("plain")), { params: Promise.resolve({}) });
-    expect(ok.status).toBe(200);
-    const { id } = (await ok.json()) as { id: string };
-    const edit = await automationPatchRoute(req(`/api/automations/${id}`, "PATCH", { actions: rule("offer").actions }), { params: Promise.resolve({ id }) });
-    expect(edit.status).toBe(400);
-    expect(((await edit.json()) as { error: string }).error).toMatch(OWN_VARS);
-  });
-
-  it("T1 Contract: the flows save API refuses a message step with a template that has custom variables", async () => {
-    await seedOffer();
-    const flow = await db.flow.create({ data: { organizationId: orgId, name: "Nurture", graph: { nodes: [], edges: [] }, settings: {} } });
-    const graph: FlowGraph = {
-      nodes: [
-        { id: "t", position: { x: 0, y: 0 }, data: { kind: "trigger", trigger: "LEAD_CREATED", keywords: [], conditions: [] } },
-        { id: "m", position: { x: 0, y: 0 }, data: { kind: "message", templateKey: "offer", body: "", buttons: [] } },
-      ],
-      edges: [{ id: "e", source: "t", sourceHandle: "next", target: "m" }],
-    };
-    const res = await flowPatchRoute(req(`/api/flows/${flow.id}`, "PATCH", { active: false, graph }), { params: Promise.resolve({ id: flow.id }) });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toMatch(OWN_VARS);
-    expect((await db.flow.findUniqueOrThrow({ where: { id: flow.id } })).graph).toEqual({ nodes: [], edges: [] });
-  });
-
-  it("T1 Contract: the broadcasts save API refuses a template with custom variables", async () => {
-    await seedOffer();
-    await db.broadcast.deleteMany();
-    const res = await broadcastRoute(req("/api/broadcasts", "POST", { name: "Offer", templateKey: "offer", audience: {} }), { params: Promise.resolve({}) });
-    expect(res.status).toBe(400);
-    expect(((await res.json()) as { error: string }).error).toMatch(OWN_VARS);
-    expect(await db.broadcast.count({ where: { organizationId: orgId } })).toBe(0);
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 });
 
 // Template key from the name: build-docs/features/template-auto-key.md AC1–AC4 (AC5 checked in the browser). This is T1 AC4.
@@ -1197,5 +1155,172 @@ describe("T2 template-send-values: the inbox send asks for the template's own va
     await seedTemplate({ key: "addr", body: "Hi {{name}}, see you at {{city}} soon.", metaTemplateName: "addr", wasiTemplateId: "tpl_addr", wasiStatus: "approved" });
     await sendWhatsApp({ orgId, phone: PHONE, templateKey: "addr", vars: { name: "Ravi", city: "Anna Nagar\n  Chennai" } });
     expect(lastCall().body.params).toEqual({ name: "Ravi", city: "Anna Nagar Chennai" });
+  });
+});
+
+// T3 template-values-automated: build-docs/features/template-values-automated.md AC1–AC4.
+describe("T3 template-values-automated: fixed values for a template's own variables", () => {
+  let userId = "";
+  const PHONE = "919811111111";
+  const OWN = { offer_price: "₹1,20,000" };
+  const seed = () => seedTemplate({ key: "offer", name: "Offer", body: OFFER, paramExamples: SAMPLES, metaTemplateName: "offer", wasiTemplateId: "tpl_offer", wasiStatus: "approved" });
+  const lead = () => db.lead.create({ data: { organizationId: orgId, code: "LD-1", name: "Ravi Kumar", phone: PHONE } });
+  const json = async (res: Response) => ({ status: res.status, body: (await res.json()) as Record<string, unknown> });
+  beforeEach(async () => {
+    // Like Wasi: every send gets its own ids (a broadcast sends several in one test).
+    let n = 0;
+    fetchMock = vi.fn(async () => (n++, new Response(JSON.stringify({ id: `wasi_${n}`, meta_message_id: `wamid.${n}` }), { status: 201, headers: { "content-type": "application/json" } })));
+    vi.stubGlobal("fetch", fetchMock);
+    await db.notification.deleteMany();
+    await db.broadcast.deleteMany();
+    await db.automationRule.deleteMany();
+    await db.flow.deleteMany();
+    userId = session.userId = (await db.user.create({ data: { organizationId: orgId, name: "Owner", email: `o-${crypto.randomUUID()}@t.test`, passwordHash: "x" } })).id;
+  });
+  afterEach(() => {
+    session.userId = "u1";
+  });
+
+  const rule = (params?: Record<string, string>) => ({ name: "Offer rule", trigger: "LEAD_CREATED", actions: [{ type: "SEND_WHATSAPP", templateKey: "offer", ...(params ? { params } : {}) }] });
+  const createRule = (params?: Record<string, string>) => automationCreateRoute(req("/api/automations", "POST", rule(params)), { params: Promise.resolve({}) }).then(json);
+
+  it("T3 AC1: an automation saves only with every own value; when it runs, Wasi gets the value and the lead's {{name}}", async () => {
+    await seed();
+    const refused = await createRule();
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error)).toContain("{{offer_price}}");
+    expect(await db.automationRule.count({ where: { organizationId: orgId } })).toBe(0);
+    expect((await createRule({ offer_price: "  " })).status).toBe(400);
+
+    const ok = await createRule(OWN);
+    expect(ok.status).toBe(200);
+    const id = String(ok.body.id);
+    const edit = await automationPatchRoute(req(`/api/automations/${id}`, "PATCH", { actions: rule().actions }), { params: Promise.resolve({ id }) });
+    expect(edit.status).toBe(400);
+
+    const l = await lead();
+    await fireTrigger("LEAD_CREATED", { orgId, leadId: l.id });
+    expect(lastCall().body).toEqual({ to: PHONE, type: "template", template: "offer", params: { name: "Ravi", offer_price: "₹1,20,000" } });
+  });
+
+  it("T3 AC1: a stored value for a Zeedra variable never replaces the lead's own", async () => {
+    await seed();
+    expect((await createRule({ ...OWN, name: "Someone else" })).status).toBe(200);
+    const l = await lead();
+    await fireTrigger("LEAD_CREATED", { orgId, leadId: l.id });
+    expect(lastCall().body.params).toEqual({ name: "Ravi", offer_price: "₹1,20,000" });
+  });
+
+  const graph = (params?: Record<string, string>): FlowGraph => ({
+    nodes: [
+      { id: "t", position: { x: 0, y: 0 }, data: { kind: "trigger", trigger: "LEAD_CREATED", keywords: [], conditions: [] } },
+      { id: "m", position: { x: 0, y: 0 }, data: { kind: "message", templateKey: "offer", body: "", buttons: [], ...(params ? { params } : {}) } },
+      { id: "x", position: { x: 0, y: 0 }, data: { kind: "end" } },
+    ],
+    edges: [
+      { id: "e1", source: "t", sourceHandle: "next", target: "m" },
+      { id: "e2", source: "m", sourceHandle: "next", target: "x" },
+    ],
+  });
+
+  it("T3 AC2: a flow step: a draft saves without the value, activating needs it, and the run sends it", async () => {
+    await seed();
+    const flow = await db.flow.create({ data: { organizationId: orgId, name: "Nurture", graph: { nodes: [], edges: [] }, settings: {} } });
+    const patch = (body: Record<string, unknown>) => flowPatchRoute(req(`/api/flows/${flow.id}`, "PATCH", body), { params: Promise.resolve({ id: flow.id }) }).then(json);
+    expect((await patch({ active: false, graph: graph() })).status).toBe(200);
+    const refused = await patch({ active: true, graph: graph() });
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error)).toContain("{{offer_price}}");
+    expect((await patch({ active: true, graph: graph(OWN) })).status).toBe(200);
+
+    const l = await lead();
+    await startFlow(await db.flow.findUniqueOrThrow({ where: { id: flow.id } }), l.id, { force: true });
+    await runNurture();
+    expect(lastCall().body).toEqual({ to: PHONE, type: "template", template: "offer", params: { name: "Ravi", offer_price: "₹1,20,000" } });
+  });
+
+  const createBroadcast = (params?: Record<string, string>) =>
+    broadcastRoute(req("/api/broadcasts", "POST", { name: "Offer", templateKey: "offer", audience: {}, ...(params ? { params } : {}) }), { params: Promise.resolve({}) }).then(json);
+
+  it("T3 AC2: a broadcast saves only with every own value; each lead gets the same value with their own name", async () => {
+    await seed();
+    await lead();
+    await db.lead.create({ data: { organizationId: orgId, code: "LD-2", name: "Asha Devi", phone: "919822222222" } });
+    const refused = await createBroadcast();
+    expect(refused.status).toBe(400);
+    expect(String(refused.body.error)).toContain("{{offer_price}}");
+    expect(await db.broadcast.count()).toBe(0);
+
+    expect((await createBroadcast(OWN)).status).toBe(200);
+    await runNurture();
+    const sends = fetchMock.mock.calls.map(([, init]) => JSON.parse((init as RequestInit).body as string)).filter((b) => b.type === "template");
+    expect(sends.map((b) => b.params).sort((x, y) => x.name.localeCompare(y.name))).toEqual([
+      { name: "Asha", offer_price: "₹1,20,000" },
+      { name: "Ravi", offer_price: "₹1,20,000" },
+    ]);
+  });
+
+  it("T3 AC3: the template gains a variable after the broadcast was set up → cancelled once, creator told, nothing sent", async () => {
+    await seed();
+    await lead();
+    const b = await db.broadcast.create({ data: { organizationId: orgId, name: "Offer", templateKey: "offer", params: OWN, audience: {}, scheduledAt: new Date(Date.now() - 60_000), total: 1, createdById: userId } });
+    await db.messageTemplate.updateMany({ where: { organizationId: orgId, key: "offer" }, data: { body: "Hi {{name}}, {{offer_price}} until {{offer_end}}. Reply to book." } });
+    await runNurture();
+    await runNurture();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await db.broadcast.findUniqueOrThrow({ where: { id: b.id } })).toMatchObject({ status: "CANCELLED" });
+    const notes = await db.notification.findMany({ where: { userId } });
+    expect(notes).toHaveLength(1);
+    expect(notes[0].body).toContain("{{offer_end}}");
+  });
+
+  it("T3 AC3: an automation whose template gained a variable fails that step with the variable named, and Wasi isn't called", async () => {
+    await seed();
+    expect((await createRule(OWN)).status).toBe(200);
+    await db.messageTemplate.updateMany({ where: { organizationId: orgId, key: "offer" }, data: { body: "Hi {{name}}, {{offer_price}} until {{offer_end}}. Reply to book." } });
+    const l = await lead();
+    await fireTrigger("LEAD_CREATED", { orgId, leadId: l.id });
+    expect(fetchMock).not.toHaveBeenCalled();
+    const run = await db.automationRun.findFirstOrThrow({ where: { status: "ERROR" } });
+    expect(run.detail).toContain("{{offer_end}}");
+  });
+
+  it("T3 AC3: a template edit that adds a variable notifies each manager once, naming the active rule and flow it leaves without a value", async () => {
+    await seed();
+    await db.user.update({ where: { id: userId }, data: { role: "OWNER" } });
+    expect((await createRule(OWN)).status).toBe(200);
+    await db.flow.create({ data: { organizationId: orgId, name: "Nurture", active: true, graph: graph(OWN) as never, settings: {} } });
+    await db.flow.create({ data: { organizationId: orgId, name: "Draft", active: false, graph: graph(OWN) as never, settings: {} } });
+    const t = await db.messageTemplate.findFirstOrThrow({ where: { organizationId: orgId, key: "offer" } });
+    const patch = (body: Record<string, unknown>) => patchRoute(req(`/api/templates/${t.id}`, "PATCH", body), { params: Promise.resolve({ id: t.id }) });
+
+    expect((await patch({ body: `${OFFER} Valid till {{offer_end}}.`, paramExamples: { ...SAMPLES, offer_end: "31 March" } })).status).toBe(200);
+    const notes = await db.notification.findMany({ where: { userId } });
+    expect(notes).toHaveLength(1);
+    expect(notes[0].title).toBe('Template "Offer" needs values');
+    expect(notes[0].body).toContain('automation "Offer rule"');
+    expect(notes[0].body).toContain('flow "Nurture"');
+    expect(notes[0].body).not.toContain("Draft");
+
+    expect((await patch({ name: "Offer 2" })).status).toBe(200); // body unchanged: no second notice
+    expect((await patch({ body: OFFER, paramExamples: SAMPLES })).status).toBe(200); // every value present again: none either
+    expect(await db.notification.count({ where: { userId } })).toBe(1);
+  });
+
+  it("T3 AC3: the flow editor warns on a step whose template needs a value it doesn't have", () => {
+    const templates = [{ key: "offer", wasiStatus: "approved", body: OFFER }];
+    expect(flowWarnings(graph(), templates).map((w) => w.text).join(" ")).toContain("{{offer_price}}");
+    expect(flowWarnings(graph(OWN), templates).map((w) => w.text).join(" ")).not.toContain("{{offer_price}}");
+  });
+
+  it("T3 AC4: rules, steps and broadcasts without params, on templates without own variables, behave as before", async () => {
+    await seedTemplate({ key: "hello", name: "Hello", body: "Hello {{name}}, thanks for choosing {{company}}!", metaTemplateName: "hello", wasiTemplateId: "tpl_hello", wasiStatus: "approved" });
+    const created = await automationCreateRoute(req("/api/automations", "POST", { name: "Hello rule", trigger: "LEAD_CREATED", actions: [{ type: "SEND_WHATSAPP", templateKey: "hello" }] }), { params: Promise.resolve({}) });
+    expect(created.status).toBe(200);
+    const l = await lead();
+    await fireTrigger("LEAD_CREATED", { orgId, leadId: l.id });
+    expect(lastCall().body).toEqual({ to: PHONE, type: "template", template: "hello", params: { name: "Ravi", company: "Test Solar" } });
+    const res = await broadcastRoute(req("/api/broadcasts", "POST", { name: "Hello all", templateKey: "hello", audience: {} }), { params: Promise.resolve({}) });
+    expect(res.status).toBe(200);
   });
 });

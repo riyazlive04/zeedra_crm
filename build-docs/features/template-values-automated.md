@@ -34,3 +34,10 @@ Automated sends have no person to type a value. A template with custom variables
 2. AC2: a nurture message node and a broadcast do the same (each tested).
 3. AC3: editing the template to add a variable shows a warning on the step, and the next run fails that step with the variable's name. The owner is notified once.
 4. AC4: existing rules, nodes and broadcasts without `params` behave exactly as before (regression).
+
+## As built (2026-12-22)
+- Values are stored per step: `SEND_WHATSAPP.params`, the message node's `params`, `Broadcast.params` (Json, migration `20261223010000_broadcast_params`). Only string values for the template's own variables are kept (`ownValues`); a stored value for a Zeedra variable is ignored, the lead's value always wins.
+- Saving: automations always need every value; a flow saved as a draft may lack them, activating it needs them; broadcasts need them at creation. One check, `assertTemplateValues`, using T2's value rules.
+- Run time, a template edited after setup: automation and flow steps fail with the variable named (run log / flow log); a broadcast is cancelled before sending anything and its creator notified.
+- "Notified once" is done at the edit: saving a template whose body changed notifies managers once, naming the active rules and flows now missing a value (`notifyUnfilledSteps`). Not done for a body changed by a Wasi sync (rare: edits come from Zeedra).
+- Quotation and appointment sends unchanged (system templates, Zeedra variables only).

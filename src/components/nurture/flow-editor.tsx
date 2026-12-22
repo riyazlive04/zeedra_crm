@@ -1,5 +1,6 @@
 "use client";
 
+import { TemplateValuesFields } from "../whatsapp/template-values-fields";
 import "@xyflow/react/dist/style.css";
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
@@ -520,12 +521,22 @@ function NodePanel({ node, templates, canEdit, warnings, hasAny, onChange, onRem
               <button type="button" onClick={() => onChange({ ...d, templateKey: (templates.find((t) => t.active && t.wasiStatus === "approved") ?? templates.find((t) => t.active))?.key ?? null })} className={clsx("rounded-md py-1.5", d.templateKey ? "bg-white font-semibold shadow-sm" : "text-slate-500")}>Use template</button>
             </div>
             {d.templateKey !== null ? (
+              <>
               <label className="block">Template
                 <select value={d.templateKey} onChange={(e) => onChange({ ...d, templateKey: e.target.value })} className={`${inputCls} mt-1`}>
                   {templates.filter((t) => t.active).map((t) => <option key={t.key} value={t.key}>{t.name}{t.wasiStatus === "approved" ? " ✓ Meta approved" : t.wasiStatus === "paused" || t.wasiStatus === "disabled" ? ` (${t.wasiStatus})` : ""}</option>)}
                 </select>
                 <span className="mt-1 block text-xs text-slate-500">Meta-approved templates can be sent anytime. Others only within 24 h of the customer&apos;s last message. Manage templates in <Link href="/settings?tab=templates" className="text-teal-700 underline">Settings, WhatsApp templates</Link>.</span>
               </label>
+              <TemplateValuesFields
+                body={templates.find((t) => t.key === d.templateKey)?.body ?? ""}
+                values={d.params}
+                onChange={(params) => onChange({ ...d, params })}
+                disabled={!canEdit}
+                inputClassName={`${inputCls} mt-1`}
+                hint="Same value for every lead in this flow."
+              />
+              </>
             ) : (
               <label className="block">Message
                 <textarea rows={6} value={d.body} onChange={(e) => onChange({ ...d, body: e.target.value })} className={`${inputCls} mt-1`} />

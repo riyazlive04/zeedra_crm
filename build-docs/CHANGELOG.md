@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## T3 template-values-automated (2026-12-22)
+- Automations, nurture flow message steps and broadcasts can use templates with their own variables: pick the template, type a fixed value per variable (shared `TemplateValuesFields`). Pickers no longer hide these templates.
+- APIs refuse a step without every value (flow drafts excepted until activated); engines send the stored values plus the lead's own.
+- A template edit that adds a variable: managers get one notice naming the affected active rules and flows; those steps fail with the variable named; a pending broadcast is cancelled and its creator notified.
+- `Broadcast.params` column (migration `20261223010000_broadcast_params`).
+
 ## T2 template-send-values (2026-12-22)
 - Picking a template with its own variables in the inbox or on a lead opens a form: one field per variable, with a live preview. Templates without them still send in one click.
 - `POST /api/whatsapp` send takes `params`; only the template's own variables are read from it (a typed `{{name}}` or an extra key is ignored). Values: non-empty, one line, at most 4 spaces in a row, at most 500 characters.

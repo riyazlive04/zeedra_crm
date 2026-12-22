@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { route, parseBody } from "@/lib/api";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { assertAutomatable } from "@/lib/wasi-templates";
+import { assertTemplateValues } from "@/lib/wasi-templates";
 import { ruleSchema } from "../schema";
 
 type P = { id: string };
@@ -12,7 +12,7 @@ export const PATCH = route<P>("automations:manage", async ({ req, session, param
   const rule = await db.automationRule.findFirst({ where: { id: params.id, organizationId: session.orgId } });
   if (!rule) throw new ApiError(404, "Automation not found");
   if (body.actions)
-    await assertAutomatable(session.orgId, body.actions.flatMap((a) => (a.type === "SEND_WHATSAPP" ? [a.templateKey] : [])), "One of the selected WhatsApp templates does not exist");
+    await assertTemplateValues(session.orgId, body.actions.flatMap((a) => (a.type === "SEND_WHATSAPP" ? [{ templateKey: a.templateKey, params: a.params }] : [])), "One of the selected WhatsApp templates does not exist");
   return db.automationRule.update({
     where: { id: rule.id },
     data: {

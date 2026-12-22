@@ -61,7 +61,9 @@ describe("AC10: without automations a batch is a few queries and sends nothing",
     expect(fetchMock).not.toHaveBeenCalled();
     expect(await db.whatsAppMessage.count({ where: { organizationId: session.orgId } })).toBe(0);
     expect(await db.task.count({ where: { organizationId: session.orgId } })).toBe(0);
-    expect(await db.automationRun.count()).toBe(0);
+    // Scoped to this org: test.db is shared across files, and other files leave runs for their own orgs.
+    const rules = await db.automationRule.findMany({ where: { organizationId: session.orgId }, select: { id: true } });
+    expect(await db.automationRun.count({ where: { ruleId: { in: rules.map((r) => r.id) } } })).toBe(0);
   });
   it("AC10: 100 duplicates in at most 6 queries", async () => {
     const rows = Array.from({ length: 100 }, (_, i) => [`Lead ${i}`, phone(i), "", "", "again"]);

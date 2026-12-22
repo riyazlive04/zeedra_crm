@@ -5,7 +5,7 @@
  * Meta-only rules (a sample for every custom variable, no variable at the very start or end) apply only to
  * organisations on Wasi; the structural ones apply to everyone.
  */
-import { TEMPLATE_SAMPLE_VARS } from "./template-vars";
+import { customVariables, TEMPLATE_SAMPLE_VARS } from "./template-vars";
 
 export const HEADER_TYPES = ["NONE", "TEXT", "IMAGE", "VIDEO", "DOCUMENT"] as const;
 export type HeaderType = (typeof HEADER_TYPES)[number];
@@ -92,6 +92,16 @@ export function paramValueError(value: string): string | null {
   if (/ {5,}/.test(v)) return "Use at most 4 spaces in a row.";
   return null;
 }
+
+/** T3: the template's own variables whose fixed value (set on an automation, flow step or broadcast) is missing or invalid. */
+export const missingOwnValues = (body: string, params: Record<string, string> | null | undefined) =>
+  customVariables(body).filter((v) => paramValueError(params?.[v] ?? ""));
+
+/** T3: only values for the user's own variables, trimmed; Zeedra's own always come from the lead. */
+export const ownValues = (params: unknown): Record<string, string> =>
+  params && typeof params === "object"
+    ? Object.fromEntries(Object.entries(params as Record<string, unknown>).filter(([k, v]) => typeof v === "string" && !Object.hasOwn(TEMPLATE_SAMPLE_VARS, k)).map(([k, v]) => [k, (v as string).trim()]))
+    : {};
 
 export const normalisePhone = (p: string) => p.replace(/[\s()-]/g, "");
 export const PHONE = /^\+?\d{8,15}$/;

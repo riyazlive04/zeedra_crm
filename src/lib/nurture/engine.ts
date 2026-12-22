@@ -5,6 +5,7 @@ import { sendWhatsApp } from "../whatsapp";
 import { logActivity, notify } from "../activity";
 import { leadTemplateVars } from "../automation/engine";
 import { templateBlockedReason } from "../wasi-templates";
+import { missingOwnValues, ownValues } from "../template-rules";
 import { evaluateConditions } from "../automation/types";
 import {
   DEFAULT_SETTINGS, FLOW_QUIET_MINUTES, isOptIn, isOptOut, matchReply, matchesKeyword, nextNodeId, nextSendTime, triggerNode,
@@ -169,7 +170,7 @@ export async function advanceRun(runId: string, opts: { interactive?: boolean; n
           if (at > now) return void (await db.flowRun.update({ where: { id: run.id }, data: { currentNodeId: node.id, nextRunAt: at, status: "ACTIVE" } }));
         }
         try {
-          const vars = await leadTemplateVars(lead);
+          const vars = { ...(await leadTemplateVars(lead)), ...(d.templateKey ? ownValues(d.params) : {}) }; // T3: the step's fixed values
           const r = await sendWhatsApp({
             orgId: run.organizationId,
             phone: lead.phone,
@@ -371,7 +372,14 @@ async function runBroadcasts(now: Date) {
     const flow = b.flowId ? await db.flow.findFirst({ where: { id: b.flowId, organizationId: b.organizationId } }) : null;
     if (!flow && b.templateKey) {
       // Checked once, not per lead: Meta paused or disabled the template after the broadcast was scheduled.
-      const t = await db.messageTemplate.findUnique({ where: { organizationId_key: { organizationId: b.organizationId, key: b.templateKey } }, select: { key: true, wasiStatus: true } });
+      const t = await db.messageTemplate.findUnique({ where: { organizationId_key: { organizationId: b.organizationId, key: b.templateKey } }, select: { key: true, wasiStatus: true, body: true } });
+      // T3: the template gained a variable after the broadcast was set up: every send would fail, so cancel and tell the creator.
+      const unfilled = t ? missingOwnValues(t.body, ownValues(b.params))[0] : undefined;
+      if (unfilled) {
+        if ((await db.broadcast.updateMany({ where: { id: b.id, status: "SENDING" }, data: { status: "CANCELLED", completedAt: new Date(), queue: [] } })).count && b.createdById)
+          await notify(b.organizationId, b.createdById, `Broadcast "${b.name}" cancelled`, `The template now needs a value for {{${unfilled}}}. Create the broadcast again with it.`, "/nurture?tab=broadcasts");
+        continue;
+      }
       const blocked = t && templateBlockedReason(t);
       if (blocked) {
         // Paused: held and retried on the next run (Meta reinstates or disables it). Disabled: cancelled, creator told.
@@ -388,7 +396,7 @@ async function runBroadcasts(now: Date) {
         } else if (b.templateKey) {
           const lead = await db.lead.findUnique({ where: { id: leadId } });
           if (!lead || !lead.whatsappOptIn) continue;
-          const r = await sendWhatsApp({ orgId: b.organizationId, phone: lead.phone, templateKey: b.templateKey, vars: await leadTemplateVars(lead), leadId, automated: true, broadcastId: b.id });
+          const r = await sendWhatsApp({ orgId: b.organizationId, phone: lead.phone, templateKey: b.templateKey, vars: { ...(await leadTemplateVars(lead)), ...ownValues(b.params) }, leadId, automated: true, broadcastId: b.id });
           if (r.status === "FAILED") failed++;
         }
         sent++;

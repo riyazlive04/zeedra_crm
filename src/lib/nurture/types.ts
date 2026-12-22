@@ -1,4 +1,5 @@
 // Shared (client + server) vocabulary for WhatsApp nurture flows — pure, no DB.
+import { missingOwnValues } from "../template-rules";
 import type { Condition, Trigger } from "../automation/types";
 
 export type FlowTriggerKind = Trigger | "KEYWORD" | "MANUAL";
@@ -13,7 +14,7 @@ export type FlowAction =
 
 export type FlowNodeData =
   | { kind: "trigger"; trigger: FlowTriggerKind; keywords: string[]; conditions: Condition[] }
-  | { kind: "message"; templateKey: string | null; body: string; buttons: string[] }
+  | { kind: "message"; templateKey: string | null; body: string; buttons: string[]; params?: Record<string, string> }
   | { kind: "wait"; minutes: number }
   | { kind: "waitReply"; options: string[]; timeoutMinutes: number }
   | { kind: "condition"; conditions: Condition[] }
@@ -287,7 +288,7 @@ export interface FlowWarning {
  * hasn't written in the last 24 hours, so they need a template Meta approved (W5: `wasiStatus`, not a typed name).
  * Walks every path, tracking the worst case "minutes since the customer last wrote".
  */
-export function flowWarnings(graph: FlowGraph, templates: { key: string; wasiStatus: string | null }[]): FlowWarning[] {
+export function flowWarnings(graph: FlowGraph, templates: { key: string; wasiStatus: string | null; body?: string }[]): FlowWarning[] {
   const out: FlowWarning[] = [];
   const start = triggerNode(graph);
   if (!start) return out;
@@ -329,6 +330,9 @@ export function flowWarnings(graph: FlowGraph, templates: { key: string; wasiSta
   for (const n of graph.nodes) {
     const d = n.data;
     if (d.kind !== "message" || !worst.has(n.id)) continue;
+    // T3: the template's own variables need a value on this step (also when the template gained one after the step was set up).
+    const unfilled = d.templateKey ? missingOwnValues(templates.find((t) => t.key === d.templateKey)?.body ?? "", d.params)[0] : undefined;
+    if (unfilled) out.push({ nodeId: n.id, text: `Type a value for {{${unfilled}}}: this template needs it, and the flow can't send without it.` });
     if (d.templateKey && blocked.has(d.templateKey))
       out.push({ nodeId: n.id, text: `This template is ${blocked.get(d.templateKey)} by WhatsApp, so this step can't send. Pick another template or edit it in Settings.` });
     const isApproved = !!d.templateKey && approved.has(d.templateKey);

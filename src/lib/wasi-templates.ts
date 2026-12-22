@@ -1,11 +1,12 @@
 import "server-only";
 import { Prisma, type MessageTemplate } from "@prisma/client";
 import { z } from "zod";
+import { notify } from "./activity";
 import { db } from "./db";
 import { ApiError } from "./errors";
 import { templateVariables } from "./text";
-import { customVariables, TEMPLATE_SAMPLE_VARS } from "./template-vars";
-import { HEADER_TYPES, LIMITS, MEDIA_HEADERS, VAR_NAME, type TemplateButton } from "./template-rules";
+import { TEMPLATE_SAMPLE_VARS } from "./template-vars";
+import { HEADER_TYPES, LIMITS, MEDIA_HEADERS, missingOwnValues, paramValueError, VAR_NAME, type TemplateButton } from "./template-rules";
 import { statusFromHttp, wasiRequest, WasiKeyError } from "./wasi";
 
 // W5: WhatsApp templates are submitted to Meta through Wasi (build-docs/features/wasi-templates.md).
@@ -57,17 +58,41 @@ function withFile(t: MessageTemplate, json: Record<string, unknown>): Record<str
   return form;
 }
 
-export const CUSTOM_VARIABLES_BLOCKED = "This template has its own variables; it can be sent from the inbox only for now";
+/**
+ * T3: an automation, flow step or broadcast sends with no one to type, so each of the template's own variables needs
+ * its fixed value when the step is saved. Also refuses keys this organisation doesn't have, with `missing` as the message.
+ */
+export async function assertTemplateValues(orgId: string, steps: { templateKey: string; params?: Record<string, string> | null }[], missing: string, { values = true } = {}) {
+  if (!steps.length) return;
+  const found = await db.messageTemplate.findMany({ where: { organizationId: orgId, key: { in: steps.map((s) => s.templateKey) } }, select: { key: true, name: true, body: true } });
+  for (const s of steps) {
+    const t = found.find((x) => x.key === s.templateKey);
+    if (!t) throw new ApiError(400, missing);
+    if (!values) continue;
+    const v = missingOwnValues(t.body, s.params)[0];
+    if (v) throw new ApiError(400, `Template "${t.name}": {{${v}}}: ${paramValueError(s.params?.[v] ?? "")}`);
+  }
+}
 
 /**
- * Automations, flows and broadcasts can't fill the user's own variables yet (T3): refuses those templates.
- * Also refuses keys this organisation doesn't have, with `missing` as the message.
+ * T3 AC3: after an edit to a template's body, managers get one notice naming the active automation rules and flows
+ * whose steps now lack a value for one of its variables (those steps fail until a value is added).
  */
-export async function assertAutomatable(orgId: string, keys: string[], missing: string) {
-  if (!keys.length) return;
-  const found = await db.messageTemplate.findMany({ where: { organizationId: orgId, key: { in: keys } }, select: { body: true } });
-  if (found.length < new Set(keys).size) throw new ApiError(400, missing);
-  if (found.some((t) => customVariables(t.body).length)) throw new ApiError(400, CUSTOM_VARIABLES_BLOCKED);
+export async function notifyUnfilledSteps(orgId: string, t: { key: string; name: string; body: string }) {
+  type Step = { templateKey?: string; params?: Record<string, string> | null };
+  const unfilled = (s: Step) => s.templateKey === t.key && missingOwnValues(t.body, s.params).length > 0;
+  const [rules, flows] = await Promise.all([
+    db.automationRule.findMany({ where: { organizationId: orgId, active: true }, select: { name: true, actions: true } }),
+    db.flow.findMany({ where: { organizationId: orgId, active: true }, select: { name: true, graph: true } }),
+  ]);
+  const names = [
+    ...rules.filter((r) => ((r.actions ?? []) as Step[]).some(unfilled)).map((r) => `automation "${r.name}"`),
+    ...flows.filter((f) => ((f.graph as { nodes?: { data?: Step }[] } | null)?.nodes ?? []).some((n) => n.data && unfilled(n.data))).map((f) => `flow "${f.name}"`),
+  ];
+  if (!names.length) return;
+  const managers = await db.user.findMany({ where: { organizationId: orgId, active: true, role: { in: ["OWNER", "ADMIN", "SALES_MANAGER"] } }, select: { id: true } });
+  const body = `Add a value for its new variables in ${names.join(", ")}. Until then those steps fail.`;
+  await Promise.all(managers.map((m) => notify(orgId, m.id, `Template "${t.name}" needs values`, body, "/automations")));
 }
 
 /** A template as the API and pages return it: never the header file's bytes (served by /api/templates/[id]/header). */

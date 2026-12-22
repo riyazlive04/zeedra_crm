@@ -46,7 +46,7 @@ export interface Condition {
 }
 
 export type Action =
-  | { type: "SEND_WHATSAPP"; templateKey: string }
+  | { type: "SEND_WHATSAPP"; templateKey: string; params?: Record<string, string> }
   | { type: "CREATE_TASK"; title: string; dueInHours: number; priority?: "LOW" | "NORMAL" | "HIGH" }
   | { type: "NOTIFY_ASSIGNEE"; title: string }
   | { type: "NOTIFY_MANAGERS"; title: string }

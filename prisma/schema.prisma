@@ -942,6 +942,8 @@ model Broadcast {
   organizationId String
   name           String
   templateKey    String?
+  /// T3: fixed values for the template's own variables ({{offer_price}}), the same for every recipient.
+  params         Json?
   flowId         String?
   /// Audience filters: {stage[], temperature[], segment[], source[], city, minBill}
   audience       Json

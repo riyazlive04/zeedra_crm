@@ -1,4 +1,5 @@
 import "server-only";
+import { ownValues } from "../template-rules";
 import { Prisma, type Lead } from "@prisma/client";
 import { format } from "date-fns";
 import { db } from "../db";
@@ -143,7 +144,8 @@ async function runAction(action: Action, ctx: FireContext, lead: LeadWithUser | 
     case "SEND_WHATSAPP": {
       if (!lead) throw new Error("No lead in context");
       if (!lead.whatsappOptIn) return;
-      const vars = await leadTemplateVars(lead, ctx.vars);
+      // T3: the rule's fixed values for the template's own variables; Zeedra's own come from the lead.
+      const vars = { ...(await leadTemplateVars(lead, ctx.vars)), ...ownValues(action.params) };
       const r = await sendWhatsApp({
         orgId: ctx.orgId,
         phone: lead.phone,
