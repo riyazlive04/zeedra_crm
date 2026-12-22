@@ -109,3 +109,9 @@ _(one entry per feature commit)_
 
 ## fix whatsapp-thread (2026-12-22)
 - Opening any WhatsApp conversation showed "Something went wrong". Cause: `useEffect(() => endRef.current?.scrollIntoView(...))` returned scrollIntoView's value, which current Chrome makes a Promise; React treated it as the clean-up and threw "destroy is not a function". The effect now has a block body.
+
+## import-column-mapping (2026-12-22)
+- Lead import accepts Excel (.xlsx) as well as CSV.
+- After choosing a file, each column is shown with sample values and a dropdown: a lead field, "Don't import" or "Add to notes", pre-filled with a guess.
+- Fix: a notes column was matched but discarded; notes columns are now saved as a note on the lead.
+- The API takes JSON rows + matching (body ≤ 10 MB); the multipart CSV upload is removed.

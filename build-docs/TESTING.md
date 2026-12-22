@@ -149,3 +149,9 @@
 ### fix whatsapp-thread (2026-12-22)
 - Reproduced locally: a simulated Wasi text + photo for a new lead, then opening the thread → error page, console "destroy is not a function" in `<WhatsAppThread>`. After the fix: the thread shows the text, the photo ("Downloading…") and the welcome automation, no console errors.
 - New `tests/effect-returns.test.ts`: scans `src` for an expression-bodied `useEffect` that isn't a clean-up function or a state setter, plus a check that the rule flags the old line. The first run failed because of the test's own regex (`\s*` backtracked into the lookahead); fixed the regex, not the rule. CRM 372/372 (23 files).
+
+### import-column-mapping (2026-12-22)
+- New `tests/lead-import.test.ts` (17): AC1 header guessing (first column per field, unknown → skip), CSV with BOM, .xlsx built in the test (numbers stay text), .xls / broken .xlsx / header-only / 5,001 rows refused; AC2+AC4 "Contact No." → phone, skipped column not saved, source/bill/owns/segment conversion, bad row reported by number, empty rows skipped; AC5 unknown field, field twice, no phone, no name, wrong length, bad JSON → 400, > 10 MB → 413, FIELD_SALES → 403, nothing imported; AC7/AC8 notes as one "Header: value" note, duplicate's note on the existing lead, blank header → "Column N".
+- All passed on the first run. Mutation check: removing the one-column-per-field rule fails AC5 "a field twice". Removing the BOM strip didn't fail: `File.text()` already drops it, so the strip was removed as dead code.
+- AC3 (Import disabled until Name and Phone are matched) checked by code reading only: the connected Chrome couldn't reach the local server.
+- CRM 389/389 (24 files); `tsc` clean.

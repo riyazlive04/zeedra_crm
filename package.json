@@ -42,6 +42,7 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-leaflet": "5.0.0",
+    "read-excel-file": "9.3.29",
     "recharts": "2.15.4",
     "server-only": "^0.0.1",
     "three": "^0.181.2",
