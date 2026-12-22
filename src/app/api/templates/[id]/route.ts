@@ -45,9 +45,10 @@ export const PATCH = route<P>("templates:manage", async ({ req, session, params 
 
   if (t.wasiTemplateId && changed) {
     if (org.wasiStatus !== "connected") throw new ApiError(409, "WhatsApp needs attention in Settings, Integrations, before this template's content can change.");
-    const r = await submitTemplate(session.orgId, next);
+    const r = await submitTemplate(session.orgId, next, t);
     if (r.error) throw new ApiError(r.template.wasiStatus === "missing" ? 409 : 400, r.error);
-    return publicTemplate(await save());
+    const saved = publicTemplate(await save());
+    return r.warning ? { ...saved, wasiWarning: r.warning } : saved;
   }
   const saved = await save();
   if (saved.wasiTemplateId || !saved.active) return publicTemplate(saved);

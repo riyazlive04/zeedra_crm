@@ -1324,3 +1324,63 @@ describe("T3 template-values-automated: fixed values for a template's own variab
     expect(res.status).toBe(200);
   });
 });
+
+describe("fix template-open-risks: removed parts reach Wasi, sync shapes and notices, Zeedra value fallbacks", () => {
+  const submitted = () =>
+    seedTemplate({ headerType: "TEXT", headerText: "Diwali offer", body: OFFER, paramExamples: SAMPLES, footer: "Reply STOP to opt out", buttons: [URL_BTN, QR_BTN], metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "approved", active: true });
+
+  it("an edit removing the header, footer and buttons PUTs header null, footer null and buttons [] to Wasi", async () => {
+    const t = await submitted();
+    const r = await patch(t.id, { headerType: "NONE", footer: null, buttons: [] });
+    expect(r.status).toBe(200);
+    expect(r.json.wasiWarning).toBeUndefined();
+    expect(lastCall()).toMatchObject({ method: "PUT", url: "https://wasi.test/api/v1/templates/tpl_1" });
+    expect(lastCall().body).toMatchObject({ header: null, footer: null, buttons: [] });
+    expect(await stored()).toMatchObject({ headerType: "NONE", footer: null, buttons: null });
+  });
+
+  it("an edit that keeps the header, footer and buttons sends them as before, with no clears", async () => {
+    const t = await submitted();
+    expect((await patch(t.id, { footer: "Reply STOP to stop" })).status).toBe(200);
+    expect(lastCall().body).toMatchObject({ header: { type: "TEXT", text: "Diwali offer" }, footer: "Reply STOP to stop", buttons: [{ type: "URL", text: "See offer", url: URL_BTN.url }, QR_BTN] });
+  });
+
+  it("Wasi answering with the removed footer still there: saved, with a warning naming the footer", async () => {
+    const t = await submitted();
+    stubFetch(200, { id: "tpl_1", status: "pending", footer: "Reply STOP to opt out", buttons: [] });
+    const r = await patch(t.id, { footer: null, buttons: [] });
+    expect(r.status).toBe(200);
+    expect(String(r.json.wasiWarning)).toContain("WhatsApp kept the old footer");
+    expect(String(r.json.wasiWarning)).not.toContain("buttons");
+    expect(await stored()).toMatchObject({ footer: null });
+  });
+
+  it("sync reads lower-case button types like upper-case ones", async () => {
+    stubFetch(200, [{ id: "tpl_30", name: "lc_buttons", category: "Marketing", language: "en_US", status: "approved", body: "Hi {{name}}, want a call?", buttons: [{ type: "quick_reply", text: "Yes" }, { type: "url", text: "Site", url: "https://solar.example.com" }] }]);
+    expect((await sync()).json).toMatchObject({ imported: 1 });
+    expect(await stored({ key: "lc_buttons" })).toMatchObject({ buttons: [{ type: "QUICK_REPLY", text: "Yes" }, { type: "URL", text: "Site", url: "https://solar.example.com" }] });
+  });
+
+  it("a body changed in WhatsApp that adds a variable: sync notifies managers once, naming the active rule", async () => {
+    await seedTemplate({ key: "offer", name: "Offer", body: OFFER, paramExamples: SAMPLES, metaTemplateName: "offer", wasiTemplateId: "tpl_offer", wasiStatus: "approved" });
+    const owner = await db.user.create({ data: { organizationId: orgId, name: "Owner", email: `o-${crypto.randomUUID()}@t.test`, passwordHash: "x", role: "OWNER" } });
+    await db.automationRule.create({ data: { organizationId: orgId, name: "Offer rule", trigger: "LEAD_CREATED", conditions: [], actions: [{ type: "SEND_WHATSAPP", templateKey: "offer", params: { offer_price: "₹1,20,000" } }] } });
+    const wa = { id: "tpl_offer", name: "offer", category: "Marketing", language: "en_US", status: "approved", body: `${OFFER} Valid till {{offer_end}}.` };
+    stubFetch(200, [wa]);
+    await sync();
+    await sync(); // body unchanged the second time: no second notice
+    const notes = await db.notification.findMany({ where: { userId: owner.id } });
+    expect(notes).toHaveLength(1);
+    expect(notes[0].body).toContain('automation "Offer rule"');
+  });
+
+  it("{{bill}} comes from the units when only units are known; {{salespersonPhone}} falls back to the WhatsApp number", async () => {
+    await db.organization.update({ where: { id: orgId }, data: { phone: null, wasiPhoneNumber: "+91 98400 55500" } });
+    const l = await db.lead.create({ data: { organizationId: orgId, code: "LD-9", name: "Ravi Kumar", phone: "919811111111", monthlyUnits: 300 } });
+    const v = await leadTemplateVars(l as never);
+    expect(v.bill).toMatch(/^₹[\d,]+$/);
+    expect(v.salespersonPhone).toBe("+91 98400 55500");
+    const none = await db.lead.create({ data: { organizationId: orgId, code: "LD-10", name: "Asha", phone: "919811111112" } });
+    expect((await leadTemplateVars(none as never)).bill).toBe(""); // no bill or units: no estimate, a {{bill}} template is refused
+  });
+});

@@ -507,7 +507,7 @@ export function TemplateEditor({ t, wasi, onClose }: { t: Template | null; wasi:
         form.append("data", JSON.stringify(data));
         form.append("file", file);
       }
-      const r = await api<Template & { wasiError?: string }>(url, form ? { method, form } : { method, body: data });
+      const r = await api<Template & { wasiError?: string; wasiWarning?: string }>(url, form ? { method, form } : { method, body: data });
       router.refresh();
       if (r.wasiError) {
         setSaved(r);
@@ -517,6 +517,15 @@ export function TemplateEditor({ t, wasi, onClose }: { t: Template | null; wasi:
         if (taken) setServerErrs({ metaTemplateName: "That WhatsApp name is already used. Change it." });
         setError(`Saved in Zeedra, not submitted to WhatsApp. Try Save again. ${r.wasiError}`);
         toast.error("Saved in Zeedra, not submitted to WhatsApp", r.wasiError);
+        return;
+      }
+      if (r.wasiWarning) {
+        // Submitted, but WhatsApp kept a part the edit removed: keep the editor open with the reason.
+        setSaved(r);
+        setFile(null);
+        setStoredRemoved(false);
+        setError(r.wasiWarning);
+        toast.error("WhatsApp kept part of the old template", r.wasiWarning);
         return;
       }
       toast.success(saved ? "Template saved" : "Template created", r.wasiStatus === "pending" ? "Submitted to Meta for review" : undefined);

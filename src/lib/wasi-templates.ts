@@ -149,7 +149,7 @@ const created = z.object({ id: idString.optional(), status: z.string().optional(
  * Submits a template: POST for a new one, PUT (back to review) for one Wasi already has.
  * Returns the stored template, or Wasi's error with the template left as it was.
  */
-export async function submitTemplate(orgId: string, t: MessageTemplate): Promise<{ template: MessageTemplate; error: string | null }> {
+export async function submitTemplate(orgId: string, t: MessageTemplate, previous?: MessageTemplate): Promise<{ template: MessageTemplate; error: string | null; warning?: string }> {
   const name = wasiNameOf(t);
   if (!name) return { template: t, error: "The WhatsApp name needs at least one letter or digit." };
   const vars = templateVariables(t.body);
@@ -159,7 +159,7 @@ export async function submitTemplate(orgId: string, t: MessageTemplate): Promise
     return { template: t, error: "Header: add the header file again, or a public https link to it. WhatsApp needs it on every edit." };
   const bodyParamExamples = Object.fromEntries(vars.map((v) => [v, sampleOf(t, v)!]));
   const r = t.wasiTemplateId
-    ? await call(orgId, "PUT", `/api/v1/templates/${encodeURIComponent(t.wasiTemplateId)}`, withFile(t, { body: t.body, bodyParamExamples, ...extras(t) }))
+    ? await call(orgId, "PUT", `/api/v1/templates/${encodeURIComponent(t.wasiTemplateId)}`, withFile(t, { body: t.body, bodyParamExamples, ...cleared(previous, t), ...extras(t) }))
     : await call(orgId, "POST", "/api/v1/templates", withFile(t, { name, category: toWasiCategory(t.category), language: toWasiLanguage(t.language), body: t.body, bodyParamExamples, ...extras(t) }));
   if (!r.ok) {
     if (t.wasiTemplateId && r.status === 404) {
@@ -180,7 +180,28 @@ export async function submitTemplate(orgId: string, t: MessageTemplate): Promise
       rejectionReason: null,
     },
   });
-  return { template, error: null };
+  const kept = previous ? stillThere(r.data, cleared(previous, t)) : [];
+  return { template, error: null, ...(kept.length ? { warning: `Saved, but WhatsApp kept the old ${kept.join(" and ")}. Remove ${kept.length > 1 ? "them" : "it"} in WhatsApp Manager, or create a new template without ${kept.length > 1 ? "them" : "it"}.` } : {}) };
+}
+
+const hasButtons = (t: MessageTemplate) => Array.isArray(t.buttons) && t.buttons.length > 0;
+/** An edit that removes the header, footer or buttons says so (null / []): leaving them out may keep the old ones. */
+function cleared(previous: MessageTemplate | undefined, t: MessageTemplate) {
+  if (!previous) return {};
+  return {
+    ...(previous.headerType !== "NONE" && t.headerType === "NONE" ? { header: null } : {}),
+    ...(previous.footer && !t.footer ? { footer: null } : {}),
+    ...(hasButtons(previous) && !hasButtons(t) ? { buttons: [] } : {}),
+  };
+}
+/** Which of the removed parts Wasi's returned template still has. */
+function stillThere(data: unknown, removed: object): string[] {
+  const back = (data ?? {}) as { header?: unknown; footer?: unknown; buttons?: unknown };
+  return [
+    "header" in removed && back.header && (back.header as { type?: unknown }).type !== "NONE" ? "header" : null,
+    "footer" in removed && typeof back.footer === "string" && back.footer ? "footer" : null,
+    "buttons" in removed && Array.isArray(back.buttons) && back.buttons.length ? "buttons" : null,
+  ].filter((x): x is string => x !== null);
 }
 
 /** Removes a submitted template from WhatsApp. Returns Wasi's error, or null when gone (already gone counts). */
@@ -241,7 +262,7 @@ const listed = z.object({
   header: z.object({ type: z.preprocess((v) => (typeof v === "string" ? v.toUpperCase() : v), z.enum(HEADER_TYPES)), text: z.string().max(LIMITS.headerText).nullish() }).nullish().catch(undefined),
   footer: z.string().max(LIMITS.footer).nullish().catch(undefined),
   buttons: z
-    .array(z.object({ type: z.enum(["QUICK_REPLY", "URL", "PHONE_NUMBER"]), text: z.string().max(LIMITS.buttonText), url: z.string().max(2000).nullish(), phone_number: z.string().max(20).nullish() }))
+    .array(z.object({ type: z.preprocess((v) => (typeof v === "string" ? v.toUpperCase() : v), z.enum(["QUICK_REPLY", "URL", "PHONE_NUMBER"])), text: z.string().max(LIMITS.buttonText), url: z.string().max(2000).nullish(), phone_number: z.string().max(20).nullish() }))
     .max(LIMITS.buttons)
     .nullish()
     .catch(undefined),
@@ -308,6 +329,7 @@ export async function syncTemplates(orgId: string): Promise<SyncResult | { error
           ...(headerChanged ? { headerMediaData: null, headerMediaMime: null, headerMediaName: null, headerMediaUrl: null } : {}),
         },
       });
+      if (body && body !== local.body) await notifyUnfilledSteps(orgId, { key: local.key, name: local.name, body }); // T3 AC3 for edits made in WhatsApp
       out.linked++;
       continue;
     }

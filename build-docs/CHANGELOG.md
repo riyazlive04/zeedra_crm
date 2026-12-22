@@ -2,6 +2,11 @@
 
 _(one entry per feature commit)_
 
+## fix template-open-risks (2026-12-22)
+- Removing a submitted template's header, footer or buttons sends explicit clears to Wasi; if Wasi keeps them, the editor says so.
+- Sync reads lower-case button types; a body changed in WhatsApp notifies managers about steps now missing a value.
+- `{{bill}}` falls back to the bill worked out from units; `{{salespersonPhone}}` falls back to the business WhatsApp number.
+
 ## T3 template-values-automated (2026-12-22)
 - Automations, nurture flow message steps and broadcasts can use templates with their own variables: pick the template, type a fixed value per variable (shared `TemplateValuesFields`). Pickers no longer hide these templates.
 - APIs refuse a step without every value (flow drafts excepted until activated); engines send the stored values plus the lead's own.

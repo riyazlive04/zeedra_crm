@@ -4,7 +4,7 @@ import { Prisma, type Lead } from "@prisma/client";
 import { format } from "date-fns";
 import { db } from "../db";
 import { parseSettings } from "../settings";
-import { sizeSystem } from "../solar/sizing";
+import { billFromUnits, sizeSystem } from "../solar/sizing";
 import { loanPlan } from "../solar/finance";
 import { formatINR } from "../text";
 import { sendWhatsApp } from "../whatsapp";
@@ -41,7 +41,8 @@ export async function leadTemplateVars(lead: LeadWithUser, extra: Record<string,
     companyPhone: org.phone ?? "",
     leadCode: lead.code,
     city: lead.city ?? "",
-    bill: lead.monthlyBill ? formatINR(lead.monthlyBill) : "",
+    // From the units when only those are known; with neither, no estimate exists and a template needing {{bill}} is refused.
+    bill: lead.monthlyBill ? formatINR(lead.monthlyBill) : sizing.monthlyUnits > 0 ? formatINR(Math.round(billFromUnits(sizing.monthlyUnits, s))) : "",
     units: sizing.monthlyUnits,
     kw: sizing.recommendedKw,
     panels: sizing.panelCount,
@@ -55,7 +56,8 @@ export async function leadTemplateVars(lead: LeadWithUser, extra: Record<string,
     emi: formatINR(loan.emi),
     loanTenure: Math.round(s.loanTenureMonths / 12),
     salesperson: assignee?.name ?? org.name,
-    salespersonPhone: assignee?.phone ?? org.phone ?? "",
+    // The business WhatsApp number last: the customer can always reach that one.
+    salespersonPhone: assignee?.phone || org.phone || org.wasiPhoneNumber || "",
     ...extra,
   };
 }
