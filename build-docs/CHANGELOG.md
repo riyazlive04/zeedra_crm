@@ -2,6 +2,11 @@
 
 _(one entry per feature commit)_
 
+## fix wasi-webhook fast ack (2026-12-22)
+- Wasi webhook stores receipts, lead and message, records the event and answers 200; activity, notify, flows, triggers and the media try run in `after()`, each step logged on failure without stopping the others.
+- Deferred work runs only for messages the delivery inserted (a P2002 on the wamid counts as not new): flows once per message.
+- `[wasi] timing` logs per-step durations for every delivery and for its after-work.
+
 ## L1 lead-pages (2026-12-22)
 - Wasi leads now store `page_id`/`form_id` in `MetaLead` (were dropped as `""`/null).
 - `leadPages(orgId)`: Pages that sent leads, grouped by Page + platform, newest first, max 20, up to 3 form names; blank Pages counted apart.

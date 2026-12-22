@@ -18,6 +18,7 @@ vi.mock("@/lib/nurture/engine", async (importOriginal) => {
 });
 
 import { NextRequest } from "next/server";
+import { settleAfter } from "./after-setup";
 import { POST as webhook } from "@/app/api/webhooks/wasi/[orgId]/route";
 import { GET as mediaRoute } from "@/app/api/whatsapp/media/[id]/route";
 import { GET as messagesRoute } from "@/app/api/leads/[id]/messages/route";
@@ -68,10 +69,13 @@ const counted = (chunks: number) => {
 const newOrg = async (data: Record<string, unknown> = {}) =>
   (await db.organization.create({ data: { name: "Test Solar", slug: `t-${crypto.randomUUID()}`, apiKey: crypto.randomUUID(), settings: DEFAULT_SETTINGS as object, ...data } })).id;
 const connected = (key = KEY, secret = SECRET) => ({ wasiStatus: "connected", wasiApiKeyEnc: seal(key), wasiWebhookSecretEnc: seal(secret) });
-const deliver = (body: unknown, org = orgId, secret = SECRET) => {
+const deliver = async (body: unknown, org = orgId, secret = SECRET) => {
   const raw = JSON.stringify(body);
   const sig = `sha256=${crypto.createHmac("sha256", secret).update(raw).digest("hex")}`;
-  return webhook(new Request(`https://crm.test/api/webhooks/wasi/${org}`, { method: "POST", headers: { "x-wasi-signature-256": sig }, body: raw }), { params: Promise.resolve({ orgId: org }) });
+  // The file is fetched after the answer: settle the after-work, as Vercel would.
+  const res = await webhook(new Request(`https://crm.test/api/webhooks/wasi/${org}`, { method: "POST", headers: { "x-wasi-signature-256": sig }, body: raw }), { params: Promise.resolve({ orgId: org }) });
+  await settleAfter();
+  return res;
 };
 const received = (messageId: string, media: Record<string, unknown> | null, body: string | null = null, type = "image") => ({
   event: "message.received",
@@ -270,13 +274,14 @@ describe("W8 AC2: a download failure keeps the message and is retried later; an 
     expect((await serve((await mediaOf("wamid.SLOW")).id)).status).toBe(404); // nothing to serve yet
   }, 15_000);
 
-  it("W8 AC2: the webhook's try is budgeted from arrival: after a 7.5 s flow there is no fetch and the row stays pending", async () => {
+  // wasi-webhook-fast-ack replaced "budgeted from arrival": the try now runs after the answer, so a slow flow no longer starves it.
+  it("W8 AC2: the file try runs after the answer, so a 7.5 s flow before it still leaves time to store the file", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     slow.ms = 7_500;
     stubFetch(file());
     expect((await deliver(received("wamid.LATE", photo()))).status).toBe(200);
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(await mediaOf("wamid.LATE")).toMatchObject({ status: "pending", attempts: 0 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(await mediaOf("wamid.LATE")).toMatchObject({ status: "stored" });
   });
 
   it("W8 AC2: retries back off (1, 2, 4 … 360 min) and never stop before the 30 days: no fetch inside the window, a fetch after it", async () => {

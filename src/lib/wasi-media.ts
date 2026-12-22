@@ -99,8 +99,8 @@ export async function downloadMedia(id: string, timeoutMs: number): Promise<Medi
 }
 
 /**
- * Webhook: one quick try for a new message's file, within `deadline` (Wasi waits 10 s from delivery; the route
- * passes arrival + 8 s). Skipped when under 1 s is left. Never throws: the message is already stored and the cron retries.
+ * Webhook: one quick try for a new message's file, within `deadline` (the route runs it after answering Wasi and
+ * passes Infinity, so the 5 s timeout applies). Skipped when under 1 s is left. Never throws: the message is already stored and the cron retries.
  */
 export async function fetchInboundMedia(orgId: string, providerId: string, deadline: number) {
   try {

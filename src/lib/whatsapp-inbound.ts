@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { createLead } from "./services/leads";
 import { fireTrigger } from "./automation/engine";
@@ -25,8 +26,19 @@ export interface WaValue {
 const STATUS_MAP: Record<string, string> = { sent: "SENT", delivered: "DELIVERED", read: "READ", failed: "FAILED" };
 const STATUS_RANK: Record<string, number> = { QUEUED: 0, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 };
 
-/** Applies delivery receipts and inbound messages for one organisation. The one inbound pipeline for every transport. */
-export async function processWaChange(orgId: string, v: WaValue, mark: (step: string) => void = () => {}) {
+/** A message `storeWaChange` inserted just now: the input for `reactToInbound`. */
+export interface NewInbound {
+  messageId: string;
+  lead: { id: string; name: string; assignedToId: string | null };
+  text: string;
+  receivedAt: Date;
+}
+
+/**
+ * The part that must never be lost: delivery receipts, the lead (found or created) and the inbound message row.
+ * Returns only messages inserted by this call, so a redelivery or a parallel delivery reacts nothing twice.
+ */
+export async function storeWaChange(orgId: string, v: WaValue, mark: (step: string) => void = () => {}): Promise<NewInbound[]> {
   for (const s of v.statuses ?? []) {
     const status = STATUS_MAP[s.status];
     if (!status) continue;
@@ -43,8 +55,9 @@ export async function processWaChange(orgId: string, v: WaValue, mark: (step: st
   }
   if (v.statuses?.length) mark("statuses");
 
+  const inserted: NewInbound[] = [];
   for (const m of v.messages ?? []) {
-    if (await db.whatsAppMessage.findUnique({ where: { providerId: m.id } })) continue; // Meta retries
+    if (await db.whatsAppMessage.findUnique({ where: { providerId: m.id } })) continue; // a redelivery
     const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? `[${m.type} message]`;
     const name = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name ?? "WhatsApp enquiry";
     const receivedAt = new Date();
@@ -54,29 +67,57 @@ export async function processWaChange(orgId: string, v: WaValue, mark: (step: st
       lead = r.lead;
       mark("leadCreate");
     } else mark("leadFind");
-    await db.whatsAppMessage.create({
-      data: {
-        organizationId: orgId, leadId: lead.id, phone: m.from, direction: "IN", body: text, status: "RECEIVED", providerId: m.id,
-        // Created with the message, so a redelivery can never leave a message without its file record.
-        ...(m.media ? { media: { create: { organizationId: orgId, ...m.media } } } : {}),
-      },
-    });
+    try {
+      await db.whatsAppMessage.create({
+        data: {
+          organizationId: orgId, leadId: lead.id, phone: m.from, direction: "IN", body: text, status: "RECEIVED", providerId: m.id,
+          // Created with the message, so a redelivery can never leave a message without its file record.
+          ...(m.media ? { media: { create: { organizationId: orgId, ...m.media } } } : {}),
+        },
+      });
+    } catch (e) {
+      // A parallel delivery inserted it first: that one reacts, this one doesn't.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") continue;
+      throw e;
+    }
     mark("insert");
     await db.lead.update({ where: { id: lead.id }, data: { lastContactAt: new Date() } });
     mark("leadUpdate");
-    await logActivity({ orgId, leadId: lead.id, type: "WHATSAPP", title: "WhatsApp received", body: text });
-    mark("activity");
-    if (lead.assignedToId) await notify(orgId, lead.assignedToId, `💬 ${lead.name}`, text.slice(0, 140), `/whatsapp?lead=${lead.id}`);
-    mark("notify");
-    // Flows first: opt-out, reply branches, keyword bots. A failure here must not lose the message.
-    const flowHandled = await handleInboundForFlows(orgId, lead.id, text, { receivedAt }).catch((e) => {
-      console.error("[flows] inbound failed", e);
-      return false;
-    });
-    mark("flows");
-    await fireTrigger("WHATSAPP_RECEIVED", { orgId, leadId: lead.id, refKey: `wa-in:${m.id}`, flowHandled });
-    mark("trigger");
+    inserted.push({ messageId: m.id, lead: { id: lead.id, name: lead.name, assignedToId: lead.assignedToId }, text, receivedAt });
   }
+  return inserted;
+}
+
+/** Runs one reaction step; a failure is logged and never stops the next step. */
+async function step<T>(name: string, orgId: string, messageId: string, fn: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await fn();
+  } catch (e) {
+    console.error("[wasi] after-work failed", name, orgId, messageId, e instanceof Error ? e.message : e);
+    return undefined;
+  }
+}
+
+/** Everything that only reacts to a stored message, in the original order. Never throws. */
+export async function reactToInbound(orgId: string, n: NewInbound, mark: (step: string) => void = () => {}) {
+  const { lead, text, messageId } = n;
+  await step("activity", orgId, messageId, () => logActivity({ orgId, leadId: lead.id, type: "WHATSAPP", title: "WhatsApp received", body: text }));
+  mark("activity");
+  if (lead.assignedToId) {
+    const to = lead.assignedToId;
+    await step("notify", orgId, messageId, () => notify(orgId, to, `💬 ${lead.name}`, text.slice(0, 140), `/whatsapp?lead=${lead.id}`));
+    mark("notify");
+  }
+  // Flows first: opt-out, reply branches, keyword bots.
+  const flowHandled = (await step("flows", orgId, messageId, () => handleInboundForFlows(orgId, lead.id, text, { receivedAt: n.receivedAt }))) ?? false;
+  mark("flows");
+  await step("trigger", orgId, messageId, () => fireTrigger("WHATSAPP_RECEIVED", { orgId, leadId: lead.id, refKey: `wa-in:${messageId}`, flowHandled }));
+  mark("trigger");
+}
+
+/** Store, then react, inline. The Wasi webhook instead reacts after answering (see its route). */
+export async function processWaChange(orgId: string, v: WaValue) {
+  for (const n of await storeWaChange(orgId, v)) await reactToInbound(orgId, n);
 }
 
 const wasiReceived = z.object({

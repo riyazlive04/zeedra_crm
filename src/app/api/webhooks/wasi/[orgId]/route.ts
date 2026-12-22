@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { open } from "@/lib/secret-box";
-import { fromWasi, processWaChange } from "@/lib/whatsapp-inbound";
+import { fromWasi, reactToInbound, storeWaChange, type NewInbound } from "@/lib/whatsapp-inbound";
 import { applyTemplateStatus } from "@/lib/wasi-templates";
 import { ingestWasiLead, parseWasiLead } from "@/lib/services/wasi-leads";
 import { fetchInboundMedia } from "@/lib/wasi-media";
@@ -11,11 +11,12 @@ import { fetchInboundMedia } from "@/lib/wasi-media";
 export const dynamic = "force-dynamic";
 
 // Wasi → Zeedra events for one tenant (build-docs/wasi-handover.md §7). The URL was given to Wasi
-// at connect time; the per-tenant webhook secret proves the sender. Processed before answering 200,
-// so a failure answers 500 and Wasi redelivers (1 min … 2 h); duplicates are skipped.
+// at connect time; the per-tenant webhook secret proves the sender. What must never be lost is stored
+// before answering 200, so a failure answers 500 and Wasi redelivers (1 min … 2 h); duplicates are skipped.
+// Reactions to a new message (activity, notify, flows, triggers, media) run after the answer, since
+// Wasi waits only 10 s (build-docs/features/wasi-webhook-fast-ack.md).
 
 const MAX_BODY = 1_000_000;
-const MEDIA_BUDGET_MS = 8_000; // W8: the file try must end by arrival + 8 s (Wasi waits 10 s)
 const json = (status: number, body: object = {}) => NextResponse.json(body, { status });
 const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
@@ -85,6 +86,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
     return json(200, { ok: true, duplicate: true });
   }
 
+  let fresh: NewInbound[] = [];
+  let hasMedia = new Set<string>();
   try {
     switch (event) {
       case "message.received":
@@ -94,13 +97,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
           console.error("[wasi] malformed event", event, orgId);
           return json(400, { error: "Malformed event data" });
         }
-        await processWaChange(orgId, value, t.mark);
-        // W8: one short try for the file, budgeted from arrival (flows may have used time); otherwise the cron fetches it.
-        const m = value.messages?.[0];
-        if (m?.media) {
-          await fetchInboundMedia(orgId, m.id, arrived + MEDIA_BUDGET_MS);
-          t.mark("media");
-        }
+        fresh = await storeWaChange(orgId, value, t.mark);
+        hasMedia = new Set(value.messages?.filter((m) => m.media).map((m) => m.id));
         break;
       }
       case "account_update": {
@@ -138,5 +136,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
   });
   t.mark("record");
   t.log(event, orgId, 200);
+  if (fresh.length) {
+    // Only messages this delivery inserted, so flows run once per message; in today's order, one message at a time.
+    after(async () => {
+      const a = stepTimer(Date.now());
+      for (const n of fresh) {
+        await reactToInbound(orgId, n, a.mark);
+        if (hasMedia.has(n.messageId)) {
+          await fetchInboundMedia(orgId, n.messageId, Infinity); // one try (its own 5 s timeout); never throws; the cron retries
+          a.mark("media");
+        }
+      }
+      a.log(`${event} after`, orgId, 200);
+    });
+  }
   return json(200, { ok: true });
 }

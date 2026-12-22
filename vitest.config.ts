@@ -14,6 +14,7 @@ export default defineConfig({
     environment: "node",
     // Throwaway SQLite database (prisma/test.db) for tests that need one; never the dev database.
     globalSetup: ["tests/global-setup.ts"],
+    setupFiles: ["tests/after-setup.ts"],
     env: { DATABASE_URL: "file:./test.db" },
     fileParallelism: false,
   },

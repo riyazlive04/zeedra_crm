@@ -17,6 +17,29 @@ vi.mock("@/lib/services/leads", async (importOriginal) => {
     }) as typeof m.createLead,
   };
 });
+// wasi-webhook-fast-ack: deferred steps can be made slow or failing; calls are counted.
+const slow = vi.hoisted(() => ({ ms: 0, calls: { flows: 0, notify: 0, media: 0 }, failActivity: false }));
+const wait = () => new Promise((r) => setTimeout(r, slow.ms));
+vi.mock("@/lib/nurture/engine", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/lib/nurture/engine")>();
+  return { ...m, handleInboundForFlows: (async (...a: Parameters<typeof m.handleInboundForFlows>) => (slow.calls.flows++, await wait(), m.handleInboundForFlows(...a))) as typeof m.handleInboundForFlows };
+});
+vi.mock("@/lib/activity", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/lib/activity")>();
+  return {
+    ...m,
+    notify: (async (...a: Parameters<typeof m.notify>) => (slow.calls.notify++, await wait(), m.notify(...a))) as typeof m.notify,
+    logActivity: (async (...a: Parameters<typeof m.logActivity>) => {
+      if (slow.failActivity && a[0].title === "WhatsApp received") throw new Error("activity table locked");
+      return m.logActivity(...a);
+    }) as typeof m.logActivity,
+  };
+});
+vi.mock("@/lib/wasi-media", async (importOriginal) => {
+  const m = await importOriginal<typeof import("@/lib/wasi-media")>();
+  return { ...m, fetchInboundMedia: (async (...a: Parameters<typeof m.fetchInboundMedia>) => (slow.calls.media++, await wait(), m.fetchInboundMedia(...a))) as typeof m.fetchInboundMedia };
+});
+import { settleAfter } from "./after-setup";
 import { POST } from "@/app/api/webhooks/wasi/[orgId]/route";
 import { db } from "@/lib/db";
 import { seal } from "@/lib/secret-box";
@@ -30,13 +53,20 @@ let orgId = "";
 const newOrg = async (data: Record<string, unknown> = {}) =>
   (await db.organization.create({ data: { name: "Test Solar", slug: `t-${crypto.randomUUID()}`, apiKey: crypto.randomUUID(), settings: DEFAULT_SETTINGS as object, ...data } })).id;
 const sign = (raw: string, secret = SECRET) => `sha256=${crypto.createHmac("sha256", secret).update(raw).digest("hex")}`;
-const deliver = (body: unknown, opts: { org?: string; signature?: string | null } = {}) => {
+/** One delivery, answered but with the after-work still queued. */
+const send = (body: unknown, opts: { org?: string; signature?: string | null } = {}) => {
   const raw = typeof body === "string" ? body : JSON.stringify(body);
   const headers: Record<string, string> = { "content-type": "application/json" };
   const sig = opts.signature === undefined ? sign(raw) : opts.signature;
   if (sig !== null) headers["x-wasi-signature-256"] = sig;
   const org = opts.org ?? orgId;
   return POST(new Request(`https://crm.test/api/webhooks/wasi/${org}`, { method: "POST", headers, body: raw }), { params: Promise.resolve({ orgId: org }) });
+};
+/** One delivery and its after-work, as Vercel runs it once the answer is sent. */
+const deliver = async (body: unknown, opts: { org?: string; signature?: string | null } = {}) => {
+  const res = await send(body, opts);
+  await settleAfter();
+  return res;
 };
 const received = (messageId: string, over: Record<string, unknown> = {}) => ({
   event: "message.received",
@@ -55,7 +85,9 @@ beforeEach(async () => {
   await db.organization.deleteMany();
   orgId = await newOrg({ wasiStatus: "connected", wasiWebhookSecretEnc: seal(SECRET) });
 });
-afterEach(() => {
+afterEach(async () => {
+  await settleAfter(); // nothing leaks into the next test
+  Object.assign(slow, { ms: 0, calls: { flows: 0, notify: 0, media: 0 }, failActivity: false });
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
@@ -195,5 +227,60 @@ describe("AC5: account_update is stored and shown; other events → 200", () => 
       expect((await deliver({ event, data: { id: "x" } })).status).toBe(200);
     }
     expect(await db.processedWasiEvent.count()).toBe(0);
+  });
+});
+
+describe("wasi-webhook-fast-ack: store, answer, then react (build-docs/features/wasi-webhook-fast-ack.md)", () => {
+  const assignedLead = async () => {
+    const u = await db.user.create({ data: { organizationId: orgId, name: "Sales", email: `s-${crypto.randomUUID()}@t.test`, passwordHash: "x" } });
+    return db.lead.create({ data: { organizationId: orgId, name: "Ravi", phone: "919811111111", code: "L-1", source: "WHATSAPP", assignedToId: u.id } });
+  };
+
+  it("AC1: the webhook answers before the slow flow, notify and media steps finish", async () => {
+    await assignedLead();
+    slow.ms = 1_500;
+    const started = Date.now();
+    const res = await send(received("wamid.FAST", { message_type: "image", message: { media: { kind: "image", mime_type: "image/jpeg" } } }));
+    expect(res.status).toBe(200);
+    expect(Date.now() - started).toBeLessThan(1_000); // inline, the three slow steps alone would take 4.5 s
+    expect(slow.calls).toEqual({ flows: 0, notify: 0, media: 0 });
+    expect(await db.whatsAppMessage.count({ where: { providerId: "wamid.FAST" } })).toBe(1); // stored before the answer
+    await settleAfter();
+    expect(slow.calls).toEqual({ flows: 1, notify: 1, media: 1 });
+    expect(await db.activity.count({ where: { title: "WhatsApp received" } })).toBe(1);
+  });
+
+  it("AC2: a duplicate delivery doesn't run flows again, also when it arrives before the first one's after-work ran", async () => {
+    await send(received("wamid.DUP"));
+    await deliver(received("wamid.DUP")); // dedupe row is written before the answer
+    await db.processedWasiEvent.deleteMany(); // and a redelivery that passes dedupe is stopped by the stored message
+    await deliver(received("wamid.DUP"));
+    await settleAfter();
+    expect(slow.calls.flows).toBe(1);
+    expect(await db.activity.count({ where: { title: "WhatsApp received" } })).toBe(1);
+  });
+
+  it("AC3: a failing deferred step is logged, the others still run and the message stays stored", async () => {
+    await assignedLead();
+    slow.failActivity = true;
+    const err = vi.mocked(console.error);
+    expect((await deliver(received("wamid.FAIL"))).status).toBe(200);
+    expect(err).toHaveBeenCalledWith("[wasi] after-work failed", "activity", orgId, "wamid.FAIL", "activity table locked");
+    expect(slow.calls).toMatchObject({ flows: 1, notify: 1 });
+    expect(await db.whatsAppMessage.count({ where: { providerId: "wamid.FAIL" } })).toBe(1);
+  });
+
+  it("AC4: message.status still updates the outbound row, before the answer", async () => {
+    const lead = await db.lead.create({ data: { organizationId: orgId, name: "Ravi", phone: "919811111111", code: "L-1", source: "WHATSAPP" } });
+    await db.whatsAppMessage.create({ data: { organizationId: orgId, leadId: lead.id, phone: lead.phone, direction: "OUT", body: "Hi", status: "SENT", providerId: "wamid.OUT1" } });
+    expect((await send(status("wamid.OUT1", "read"))).status).toBe(200);
+    expect((await db.whatsAppMessage.findUniqueOrThrow({ where: { providerId: "wamid.OUT1" } })).status).toBe("READ");
+  });
+
+  it("AC5: a bad signature is still 401 and queues no after-work", async () => {
+    expect((await send(received("wamid.BAD"), { signature: "sha256=00" })).status).toBe(401);
+    await settleAfter();
+    expect(slow.calls.flows).toBe(0);
+    expect(await db.whatsAppMessage.count()).toBe(0);
   });
 });
