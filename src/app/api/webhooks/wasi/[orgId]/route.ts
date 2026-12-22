@@ -19,6 +19,21 @@ const MEDIA_BUDGET_MS = 8_000; // W8: the file try must end by arrival + 8 s (Wa
 const json = (status: number, body: object = {}) => NextResponse.json(body, { status });
 const sha256 = (s: string) => crypto.createHash("sha256").update(s).digest("hex");
 
+/** Per-step durations for one delivery, logged as one line (build-docs/features/wasi-webhook-fast-ack.md). */
+function stepTimer(start: number) {
+  const steps: Record<string, number> = {};
+  let last = start;
+  return {
+    mark: (step: string) => {
+      const now = Date.now();
+      steps[step] = (steps[step] ?? 0) + now - last;
+      last = now;
+    },
+    log: (event: string, orgId: string, status: number) =>
+      console.info("[wasi] timing", event || "-", orgId, status, JSON.stringify({ ...steps, total: Date.now() - start })),
+  };
+}
+
 function validSignature(secret: string, raw: string, header: string | null) {
   const expected = Buffer.from(`sha256=${crypto.createHmac("sha256", secret).update(raw).digest("hex")}`);
   const given = Buffer.from(header ?? "");
@@ -35,10 +50,12 @@ function eventKey(orgId: string, event: string, data: Record<string, unknown>, r
 export async function POST(req: Request, { params }: { params: Promise<{ orgId: string }> }) {
   const arrived = Date.now();
   const { orgId } = await params;
+  const t = stepTimer(arrived);
   const raw = await req.text();
   if (raw.length > MAX_BODY) return json(413, { error: "Too large" });
 
   const org = await db.organization.findUnique({ where: { id: orgId }, select: { wasiWebhookSecretEnc: true } });
+  t.mark("orgLookup"); // the first query: includes a database cold start
   if (!org?.wasiWebhookSecretEnc) return json(404, { error: "Unknown tenant" });
   let secret: string;
   try {
@@ -48,6 +65,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
     return json(500, { error: "Server misconfigured" });
   }
   if (!validSignature(secret, raw, req.headers.get("x-wasi-signature-256"))) return json(401, { error: "Bad signature" });
+  t.mark("signature");
 
   let body: { event?: unknown; data?: unknown };
   try {
@@ -60,7 +78,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
   if (!event || !data) return json(400, { error: "Expected {event, data}" });
 
   const key = eventKey(orgId, event, data, raw);
-  if (await db.processedWasiEvent.findUnique({ where: { id: key } })) return json(200, { ok: true, duplicate: true });
+  const seen = await db.processedWasiEvent.findUnique({ where: { id: key } });
+  t.mark("dedupe");
+  if (seen) {
+    t.log(event, orgId, 200);
+    return json(200, { ok: true, duplicate: true });
+  }
 
   try {
     switch (event) {
@@ -71,10 +94,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
           console.error("[wasi] malformed event", event, orgId);
           return json(400, { error: "Malformed event data" });
         }
-        await processWaChange(orgId, value);
+        await processWaChange(orgId, value, t.mark);
         // W8: one short try for the file, budgeted from arrival (flows may have used time); otherwise the cron fetches it.
         const m = value.messages?.[0];
-        if (m?.media) await fetchInboundMedia(orgId, m.id, arrived + MEDIA_BUDGET_MS);
+        if (m?.media) {
+          await fetchInboundMedia(orgId, m.id, arrived + MEDIA_BUDGET_MS);
+          t.mark("media");
+        }
         break;
       }
       case "account_update": {
@@ -103,11 +129,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ orgId: 
     }
   } catch (e) {
     console.error("[wasi] event processing failed", event, orgId, e instanceof Error ? e.message : e);
+    t.log(event, orgId, 500);
     return json(500, { error: "Processing failed" });
   }
 
   await db.processedWasiEvent.create({ data: { id: key } }).catch((e) => {
     if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e; // a parallel delivery won
   });
+  t.mark("record");
+  t.log(event, orgId, 200);
   return json(200, { ok: true });
 }

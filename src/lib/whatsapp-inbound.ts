@@ -26,7 +26,7 @@ const STATUS_MAP: Record<string, string> = { sent: "SENT", delivered: "DELIVERED
 const STATUS_RANK: Record<string, number> = { QUEUED: 0, SENT: 1, DELIVERED: 2, READ: 3, FAILED: 4 };
 
 /** Applies delivery receipts and inbound messages for one organisation. The one inbound pipeline for every transport. */
-export async function processWaChange(orgId: string, v: WaValue) {
+export async function processWaChange(orgId: string, v: WaValue, mark: (step: string) => void = () => {}) {
   for (const s of v.statuses ?? []) {
     const status = STATUS_MAP[s.status];
     if (!status) continue;
@@ -41,6 +41,7 @@ export async function processWaChange(orgId: string, v: WaValue) {
     if ((STATUS_RANK[status] ?? 0) > (STATUS_RANK[msg.status] ?? 0)) Object.assign(data, { status, error: s.errors?.[0]?.title ?? msg.error });
     if (Object.keys(data).length) await db.whatsAppMessage.update({ where: { id: msg.id }, data });
   }
+  if (v.statuses?.length) mark("statuses");
 
   for (const m of v.messages ?? []) {
     if (await db.whatsAppMessage.findUnique({ where: { providerId: m.id } })) continue; // Meta retries
@@ -51,7 +52,8 @@ export async function processWaChange(orgId: string, v: WaValue) {
     if (!lead) {
       const r = await createLead(orgId, { name, phone: m.from, source: "WHATSAPP" });
       lead = r.lead;
-    }
+      mark("leadCreate");
+    } else mark("leadFind");
     await db.whatsAppMessage.create({
       data: {
         organizationId: orgId, leadId: lead.id, phone: m.from, direction: "IN", body: text, status: "RECEIVED", providerId: m.id,
@@ -59,15 +61,21 @@ export async function processWaChange(orgId: string, v: WaValue) {
         ...(m.media ? { media: { create: { organizationId: orgId, ...m.media } } } : {}),
       },
     });
+    mark("insert");
     await db.lead.update({ where: { id: lead.id }, data: { lastContactAt: new Date() } });
+    mark("leadUpdate");
     await logActivity({ orgId, leadId: lead.id, type: "WHATSAPP", title: "WhatsApp received", body: text });
+    mark("activity");
     if (lead.assignedToId) await notify(orgId, lead.assignedToId, `💬 ${lead.name}`, text.slice(0, 140), `/whatsapp?lead=${lead.id}`);
+    mark("notify");
     // Flows first: opt-out, reply branches, keyword bots. A failure here must not lose the message.
     const flowHandled = await handleInboundForFlows(orgId, lead.id, text, { receivedAt }).catch((e) => {
       console.error("[flows] inbound failed", e);
       return false;
     });
+    mark("flows");
     await fireTrigger("WHATSAPP_RECEIVED", { orgId, leadId: lead.id, refKey: `wa-in:${m.id}`, flowHandled });
+    mark("trigger");
   }
 }
 
