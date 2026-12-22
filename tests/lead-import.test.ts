@@ -125,6 +125,20 @@ describe("AC2 + AC4: the server imports with the chosen matching; skipped column
   });
 });
 
+describe("AC9: batches (progress) — row numbers stay those of the file", () => {
+  it("AC9: a batch starting at file row 102 reports its bad row as 103; leads import across batches", async () => {
+    const header = ["n", "p"];
+    await post({ rows: [header, ["Priya", "9876543210"]], mapping: ["name", "phone"], source: "OTHER", firstRow: 2 });
+    const r = await post({ rows: [header, ["Arun", "9123456780"], ["X", "12"]], mapping: ["name", "phone"], source: "OTHER", firstRow: 102 });
+    expect(r.json).toMatchObject({ created: 1, failed: 1 });
+    expect((r.json.errors as { row: number }[])[0].row).toBe(103);
+    expect(await leads()).toHaveLength(2);
+  });
+  it("AC9: firstRow must be a row number inside the file", async () => {
+    expect((await post({ rows: [["n", "p"], ["Priya", "9876543210"]], mapping: ["name", "phone"], source: "OTHER", firstRow: 1 })).status).toBe(400);
+  });
+});
+
 describe("AC5: an invalid matching → 400 and nothing is imported", () => {
   const rows = [["a", "b", "c"], ["Priya", "9876543210", "Chennai"]];
   it.each([

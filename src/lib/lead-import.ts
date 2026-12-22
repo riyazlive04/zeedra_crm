@@ -64,6 +64,8 @@ export const importSchema = z
     rows: z.array(z.array(z.string().max(5000)).max(200)).min(2, "The file has no data rows").max(MAX_IMPORT_ROWS + 1, `Import up to ${MAX_IMPORT_ROWS.toLocaleString("en-IN")} rows at a time`),
     mapping: z.array(z.enum(TARGETS).nullable()),
     source: z.enum(SOURCES).catch("OTHER"),
+    /** Row number in the file of this batch's first data row (the header is row 1), for error messages. */
+    firstRow: z.number().int().min(2).max(MAX_IMPORT_ROWS + 1).default(2),
   })
   .superRefine((b, ctx) => {
     if (b.mapping.length !== b.rows[0]?.length) ctx.addIssue({ code: "custom", path: ["mapping"], message: "The column matching doesn't fit this file. Choose the file again." });

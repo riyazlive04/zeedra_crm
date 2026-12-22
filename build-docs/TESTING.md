@@ -155,6 +155,7 @@
 - All passed on the first run. Mutation check: removing the one-column-per-field rule fails AC5 "a field twice". Removing the BOM strip didn't fail: `File.text()` already drops it, so the strip was removed as dead code.
 - AC3 (Import disabled until Name and Phone are matched) checked by code reading only: the connected Chrome couldn't reach the local server.
 - CRM 389/389 (24 files); `tsc` clean.
+- Batches + progress: +2 tests (AC9: a batch from file row 102 reports its bad row as 103, leads import across batches; `firstRow` 1 → 400). The batching loop, progress bar and Stop in the dialog are not covered by automated tests (no component test setup); checked by hand. CRM 391/391 (24 files); `tsc` clean. After rebasing onto 6f9c8c1: 407/407.
 
 ## fix(facebook-leads) wasi-account-links (2026-12-22)
 - `tests/wasi-account-links.test.ts`, 16 tests mapped to AC1–AC5 of `features/wasi-account-links.md`: purpose + tenant key sent; url returned and opened unchanged (fragment kept); each Wasi error's message; 401/402 set `wasiStatus` and never answer 401; non-https url → 502; no log contains the link; blocked pop-up creates no link; card has no Wasi-app link.

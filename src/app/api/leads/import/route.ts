@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/errors";
 import { audit, logActivity } from "@/lib/activity";
 
 // The browser reads the CSV/Excel file and sends its rows with the column matching the user chose.
+export const maxDuration = 60; // the dialog sends 50 rows per request
 const MAX_BODY = 10 * 1024 * 1024;
 const TOO_LARGE = "The file is too large. Import up to 5,000 rows at a time.";
 
@@ -19,7 +20,7 @@ export const POST = route("leads:import", async ({ req, session }) => {
   } catch {
     throw new ApiError(400, "Invalid JSON body");
   }
-  const { rows, mapping, source } = importSchema.parse(json);
+  const { rows, mapping, source, firstRow } = importSchema.parse(json);
   const headers = rows[0];
 
   let created = 0;
@@ -30,7 +31,7 @@ export const POST = route("leads:import", async ({ req, session }) => {
     const { rec, note } = rowToLead(rows[i], headers, mapping, source);
     const parsed = leadCreateSchema.safeParse(rec);
     if (!parsed.success) {
-      errors.push({ row: i + 1, error: parsed.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ") });
+      errors.push({ row: firstRow + i - 1, error: parsed.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ") });
       continue;
     }
     try {
@@ -39,7 +40,7 @@ export const POST = route("leads:import", async ({ req, session }) => {
       else created++;
       if (note) await logActivity({ orgId: session.orgId, leadId: r.lead.id, userId: session.userId, type: "NOTE", title: "Note (imported)", body: note });
     } catch (e) {
-      errors.push({ row: i + 1, error: e instanceof Error ? e.message : "Failed" });
+      errors.push({ row: firstRow + i - 1, error: e instanceof Error ? e.message : "Failed" });
     }
   }
   await audit({ orgId: session.orgId, userId: session.userId, action: "import", entity: "lead", meta: { created, duplicates, errors: errors.length } });

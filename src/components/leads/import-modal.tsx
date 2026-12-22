@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../ui";
 import { Modal } from "../modal";
 import { humanize, parseCSV } from "@/lib/text";
@@ -13,6 +13,7 @@ type Result = { created: number; duplicates: number; failed: number; errors: { r
 
 const MAX_FILE = 5 * 1024 * 1024;
 const MAX_COLUMNS = 200;
+const BATCH = 50;
 
 const cellText = (v: unknown): string =>
   v == null ? "" : v instanceof Date ? v.toISOString().slice(0, 10) : typeof v === "boolean" ? (v ? "yes" : "no") : String(v);
@@ -45,6 +46,8 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
   const [readError, setReadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
+  const [done, setDone] = useState(0);
+  const stop = useRef(false);
   const toast = useToast();
 
   const used = new Set(mapping.filter((t) => t && t !== "notes"));
@@ -67,22 +70,37 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
     }
   }
 
+  // Rows go in batches: each request stays short (well inside the server's time limit) and progress is real.
   async function upload() {
     if (!rows || missing.length) return;
+    const data = rows.slice(1);
+    const total: Result = { created: 0, duplicates: 0, failed: 0, errors: [] };
+    stop.current = false;
     setLoading(true);
+    setDone(0);
     try {
-      const r = await api<Result>("/api/leads/import", { body: { rows, mapping, source } });
-      setResult(r);
-      toast.success(`Imported ${r.created} leads`, `${r.duplicates} duplicates merged, ${r.failed} failed`);
-      onDone();
+      for (let i = 0; i < data.length && !stop.current; i += BATCH) {
+        const r = await api<Result>("/api/leads/import", { body: { rows: [rows[0], ...data.slice(i, i + BATCH)], mapping, source, firstRow: i + 2 } });
+        total.created += r.created;
+        total.duplicates += r.duplicates;
+        total.failed += r.failed;
+        total.errors = [...total.errors, ...r.errors].slice(0, 50);
+        setDone(Math.min(i + BATCH, data.length));
+        setResult({ ...total });
+      }
+      if (stop.current) toast.info("Import stopped", `${total.created} leads were imported before stopping`);
+      else toast.success(`Imported ${total.created} leads`, `${total.duplicates} duplicates merged, ${total.failed} failed`);
     } catch (e) {
-      toast.error("Import failed", e instanceof Error ? e.message : undefined);
+      setResult({ ...total });
+      toast.error("Import stopped by an error", `${total.created} leads were imported before it. ${e instanceof Error ? e.message : ""}`);
     } finally {
       setLoading(false);
+      onDone();
     }
   }
 
   function close() {
+    stop.current = true;
     setRows(null);
     setResult(null);
     setReadError(null);
@@ -106,7 +124,11 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
       subtitle="CSV or Excel (.xlsx) from Facebook Lead Ads, IndiaMART, JustDial or your own sheet. Choose which lead field each column goes to."
       footer={
         <>
-          <Button onClick={close}>Close</Button>
+          {loading ? (
+            <Button onClick={() => (stop.current = true)}>Stop after this batch</Button>
+          ) : (
+            <Button onClick={close}>Close</Button>
+          )}
           <Button variant="primary" onClick={upload} loading={loading} disabled={!rows || missing.length > 0 || !!result}>
             Import {rows ? `${rows.length - 1} rows` : ""}
           </Button>
@@ -119,8 +141,9 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
           <input
             type="file"
             accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            disabled={loading}
             onChange={(e) => choose(e.target.files?.[0])}
-            className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-sun-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-sun-700"
+            className="block w-full text-sm file:mr-3 file:rounded-lg file:cursor-pointer file:border file:border-solid file:border-sun-400 file:bg-sun-50 hover:file:bg-sun-100 file:shadow-sm file:px-3 file:py-2 file:text-sm file:font-medium file:text-sun-700"
           />
         </label>
         {reading && <p className="text-sm text-slate-500">Reading the file…</p>}
@@ -129,7 +152,7 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
             {readError}
           </p>
         )}
-        {rows && !result && (
+        {rows && !result && !loading && (
           <>
             <div className="max-h-80 overflow-y-auto rounded-lg border border-slate-200">
               <table className="w-full text-sm">
@@ -188,6 +211,27 @@ export function ImportModal({ open, onClose, onDone }: { open: boolean; onClose:
               assigned and welcomed on WhatsApp by your automations.
             </p>
           </>
+        )}
+        {rows && (loading || result) && (
+          <div>
+            <div className="mb-1 flex justify-between text-sm">
+              <span>{loading ? "Importing…" : done < rows.length - 1 ? "Stopped" : "Done"}</span>
+              <span>
+                {done.toLocaleString("en-IN")} of {(rows.length - 1).toLocaleString("en-IN")} rows ({Math.floor((done / (rows.length - 1)) * 100)}%)
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label="Import progress"
+              aria-valuemin={0}
+              aria-valuemax={rows.length - 1}
+              aria-valuenow={done}
+              className="h-2 overflow-hidden rounded-full bg-slate-100"
+            >
+              <div className="h-full bg-sun-500 transition-all" style={{ width: `${(done / (rows.length - 1)) * 100}%` }} />
+            </div>
+            {loading && <p className="mt-1 text-xs text-slate-500">Keep this window open until the import finishes.</p>}
+          </div>
         )}
         {result && (
           <div className="rounded-lg border border-slate-200 p-3 text-sm">
