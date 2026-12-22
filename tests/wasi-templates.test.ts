@@ -1225,7 +1225,8 @@ describe("T3 template-values-automated: fixed values for a template's own variab
 
   it("T3 AC2: a flow step: a draft saves without the value, activating needs it, and the run sends it", async () => {
     await seed();
-    const flow = await db.flow.create({ data: { organizationId: orgId, name: "Nurture", graph: { nodes: [], edges: [] }, settings: {} } });
+    // No quiet hours: the default (21:00–09:00 IST) would hold the send when the suite runs at night.
+    const flow = await db.flow.create({ data: { organizationId: orgId, name: "Nurture", graph: { nodes: [], edges: [] }, settings: { quietStart: 0, quietEnd: 0 } } });
     const patch = (body: Record<string, unknown>) => flowPatchRoute(req(`/api/flows/${flow.id}`, "PATCH", body), { params: Promise.resolve({ id: flow.id }) }).then(json);
     expect((await patch({ active: false, graph: graph() })).status).toBe(200);
     const refused = await patch({ active: true, graph: graph() });
@@ -1329,30 +1330,33 @@ describe("fix template-open-risks: removed parts reach Wasi, sync shapes and not
   const submitted = () =>
     seedTemplate({ headerType: "TEXT", headerText: "Diwali offer", body: OFFER, paramExamples: SAMPLES, footer: "Reply STOP to opt out", buttons: [URL_BTN, QR_BTN], metaTemplateName: "site_visit", wasiTemplateId: "tpl_1", wasiStatus: "approved", active: true });
 
-  it("an edit removing the header, footer and buttons PUTs header null, footer null and buttons [] to Wasi", async () => {
+  it("an edit removing the header, footer and buttons PUTs without them (Wasi: PUT replaces the whole template; null is a 400)", async () => {
     const t = await submitted();
     const r = await patch(t.id, { headerType: "NONE", footer: null, buttons: [] });
     expect(r.status).toBe(200);
-    expect(r.json.wasiWarning).toBeUndefined();
     expect(lastCall()).toMatchObject({ method: "PUT", url: "https://wasi.test/api/v1/templates/tpl_1" });
-    expect(lastCall().body).toMatchObject({ header: null, footer: null, buttons: [] });
+    expect(lastCall().body).toEqual({ body: OFFER, bodyParamExamples: { name: "Ravi", offer_price: "₹1,20,000" } });
+    expect(JSON.stringify(lastCall().body)).not.toContain("null");
     expect(await stored()).toMatchObject({ headerType: "NONE", footer: null, buttons: null });
   });
 
-  it("an edit that keeps the header, footer and buttons sends them as before, with no clears", async () => {
+  it("an edit that keeps the header, footer and buttons sends all of them again", async () => {
     const t = await submitted();
     expect((await patch(t.id, { footer: "Reply STOP to stop" })).status).toBe(200);
     expect(lastCall().body).toMatchObject({ header: { type: "TEXT", text: "Diwali offer" }, footer: "Reply STOP to stop", buttons: [{ type: "URL", text: "See offer", url: URL_BTN.url }, QR_BTN] });
   });
 
-  it("Wasi answering with the removed footer still there: saved, with a warning naming the footer", async () => {
-    const t = await submitted();
-    stubFetch(200, { id: "tpl_1", status: "pending", footer: "Reply STOP to opt out", buttons: [] });
-    const r = await patch(t.id, { footer: null, buttons: [] });
-    expect(r.status).toBe(200);
-    expect(String(r.json.wasiWarning)).toContain("WhatsApp kept the old footer");
-    expect(String(r.json.wasiWarning)).not.toContain("buttons");
-    expect(await stored()).toMatchObject({ footer: null });
+  it("sync reads Wasi's stored row: header_type, header_content and footer_text", async () => {
+    stubFetch(200, [{ id: "tpl_31", name: "row_shape", category: "Marketing", language: "en_US", status: "approved", body: "Hi {{name}}, our Diwali offer is live.", header_type: "TEXT", header_content: "Diwali offer", footer_text: "Reply STOP to opt out", buttons: null }]);
+    expect((await sync()).json).toMatchObject({ imported: 1 });
+    expect(await stored({ key: "row_shape" })).toMatchObject({ headerType: "TEXT", headerText: "Diwali offer", footer: "Reply STOP to opt out", buttons: null });
+  });
+
+  it("sync of a row whose header, footer and buttons were removed (all null) clears them locally", async () => {
+    await submitted();
+    stubFetch(200, [{ id: "tpl_1", name: "site_visit", category: "Utility", language: "en_US", status: "pending", body: OFFER, header_type: null, header_content: null, footer_text: null, buttons: null }]);
+    expect((await sync()).json).toMatchObject({ linked: 1 });
+    expect(await stored()).toMatchObject({ headerType: "NONE", headerText: null, footer: null, buttons: null });
   });
 
   it("sync reads lower-case button types like upper-case ones", async () => {

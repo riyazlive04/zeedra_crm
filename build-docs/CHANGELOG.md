@@ -2,6 +2,10 @@
 
 _(one entry per feature commit)_
 
+## fix template-sync-fields (2026-12-22)
+- Per Wasi: template edits no longer send `null` for a removed header, footer or buttons (Wasi answers 400); leaving them out removes them. The "WhatsApp kept…" warning is gone.
+- Sync reads Wasi's real fields `header_type`, `header_content`, `footer_text`; a `null` header, footer or `buttons` clears it in Zeedra.
+
 ## fix template-open-risks (2026-12-22)
 - Removing a submitted template's header, footer or buttons sends explicit clears to Wasi; if Wasi keeps them, the editor says so.
 - Sync reads lower-case button types; a body changed in WhatsApp notifies managers about steps now missing a value.

@@ -207,3 +207,8 @@
 ### fix template-open-risks (2026-12-22)
 - New describe in `tests/wasi-templates.test.ts`: clears sent on removal; no clears when parts are kept; Wasi keeping a footer → warning naming only the footer; sync lower-case button types; sync body change → one notice naming the rule (not repeated); `{{bill}}` from units, `{{salespersonPhone}}` → WhatsApp number, no bill/units → empty.
 - All passed first run. Full suite 524/524; `tsc` clean; `next build` passes.
+
+### fix template-sync-fields (2026-12-22)
+- Replaced the clear/warning tests (they encoded the wrong `null` contract): removal edit PUTs only body + samples with no `null`; kept parts are re-sent; sync reads `header_type`/`header_content`/`footer_text`; a row with all parts `null` clears them locally.
+- Failures found: (1) `buttons: null` from Wasi kept the old buttons (read as "not said"): code fixed, `null` now clears. (2) "T3 AC2 flow step" failed when the suite ran after 21:00 IST: the flow's default quiet hours held the send. Test was time-dependent; its flow now has no quiet hours.
+- Full suite 525/525; `tsc` clean; `next build` passes.

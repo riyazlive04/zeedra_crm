@@ -36,7 +36,10 @@ const sampleOf = (t: Pick<MessageTemplate, "paramExamples">, v: string) => {
   return typeof own === "string" && own ? own : Object.hasOwn(TEMPLATE_SAMPLE_VARS, v) ? String(TEMPLATE_SAMPLE_VARS[v]) : undefined;
 };
 
-/** Header, footer, buttons and link, only those that are set: a body-only template sends exactly what it sent before T1. */
+/**
+ * Header, footer, buttons and link, only those that are set: a body-only template sends exactly what it sent before T1.
+ * A PUT replaces the whole template, so a part left out is removed (Wasi, 2026-12-22; never send null: 400).
+ */
 function extras(t: MessageTemplate) {
   const buttons = Array.isArray(t.buttons) ? (t.buttons as TemplateButton[]) : [];
   return {
@@ -149,7 +152,7 @@ const created = z.object({ id: idString.optional(), status: z.string().optional(
  * Submits a template: POST for a new one, PUT (back to review) for one Wasi already has.
  * Returns the stored template, or Wasi's error with the template left as it was.
  */
-export async function submitTemplate(orgId: string, t: MessageTemplate, previous?: MessageTemplate): Promise<{ template: MessageTemplate; error: string | null; warning?: string }> {
+export async function submitTemplate(orgId: string, t: MessageTemplate): Promise<{ template: MessageTemplate; error: string | null }> {
   const name = wasiNameOf(t);
   if (!name) return { template: t, error: "The WhatsApp name needs at least one letter or digit." };
   const vars = templateVariables(t.body);
@@ -159,7 +162,7 @@ export async function submitTemplate(orgId: string, t: MessageTemplate, previous
     return { template: t, error: "Header: add the header file again, or a public https link to it. WhatsApp needs it on every edit." };
   const bodyParamExamples = Object.fromEntries(vars.map((v) => [v, sampleOf(t, v)!]));
   const r = t.wasiTemplateId
-    ? await call(orgId, "PUT", `/api/v1/templates/${encodeURIComponent(t.wasiTemplateId)}`, withFile(t, { body: t.body, bodyParamExamples, ...cleared(previous, t), ...extras(t) }))
+    ? await call(orgId, "PUT", `/api/v1/templates/${encodeURIComponent(t.wasiTemplateId)}`, withFile(t, { body: t.body, bodyParamExamples, ...extras(t) }))
     : await call(orgId, "POST", "/api/v1/templates", withFile(t, { name, category: toWasiCategory(t.category), language: toWasiLanguage(t.language), body: t.body, bodyParamExamples, ...extras(t) }));
   if (!r.ok) {
     if (t.wasiTemplateId && r.status === 404) {
@@ -180,28 +183,7 @@ export async function submitTemplate(orgId: string, t: MessageTemplate, previous
       rejectionReason: null,
     },
   });
-  const kept = previous ? stillThere(r.data, cleared(previous, t)) : [];
-  return { template, error: null, ...(kept.length ? { warning: `Saved, but WhatsApp kept the old ${kept.join(" and ")}. Remove ${kept.length > 1 ? "them" : "it"} in WhatsApp Manager, or create a new template without ${kept.length > 1 ? "them" : "it"}.` } : {}) };
-}
-
-const hasButtons = (t: MessageTemplate) => Array.isArray(t.buttons) && t.buttons.length > 0;
-/** An edit that removes the header, footer or buttons says so (null / []): leaving them out may keep the old ones. */
-function cleared(previous: MessageTemplate | undefined, t: MessageTemplate) {
-  if (!previous) return {};
-  return {
-    ...(previous.headerType !== "NONE" && t.headerType === "NONE" ? { header: null } : {}),
-    ...(previous.footer && !t.footer ? { footer: null } : {}),
-    ...(hasButtons(previous) && !hasButtons(t) ? { buttons: [] } : {}),
-  };
-}
-/** Which of the removed parts Wasi's returned template still has. */
-function stillThere(data: unknown, removed: object): string[] {
-  const back = (data ?? {}) as { header?: unknown; footer?: unknown; buttons?: unknown };
-  return [
-    "header" in removed && back.header && (back.header as { type?: unknown }).type !== "NONE" ? "header" : null,
-    "footer" in removed && typeof back.footer === "string" && back.footer ? "footer" : null,
-    "buttons" in removed && Array.isArray(back.buttons) && back.buttons.length ? "buttons" : null,
-  ].filter((x): x is string => x !== null);
+  return { template, error: null };
 }
 
 /** Removes a submitted template from WhatsApp. Returns Wasi's error, or null when gone (already gone counts). */
@@ -250,7 +232,17 @@ export async function applyTemplateStatus(orgId: string, data: Record<string, un
   return (await db.messageTemplate.updateMany({ where: { id: { in: ids } }, data: { wasiStatus: status, rejectionReason: reason } })).count;
 }
 
-const listed = z.object({
+/** Wasi's stored row names the header and footer `header_type` / `header_content` / `footer_text` (null = none). */
+const fromRow = (raw: unknown) => {
+  if (!raw || typeof raw !== "object") return raw;
+  const w = raw as Record<string, unknown>;
+  return {
+    ...w,
+    ...("header_type" in w ? { header: w.header_type ? { type: w.header_type, text: w.header_content } : null } : {}),
+    ...("footer_text" in w ? { footer: w.footer_text } : {}),
+  };
+};
+const listed = z.preprocess(fromRow, z.object({
   id: idString,
   meta_template_id: idString.nullish(),
   name: z.string().min(1).max(512),
@@ -267,11 +259,11 @@ const listed = z.object({
     .nullish()
     .catch(undefined),
   bodyParamExamples: z.record(z.union([z.string().max(LIMITS.sample), z.number()]).transform(String)).nullish().catch(undefined),
-});
+}));
 
 /** Header, footer, buttons and samples from Wasi's list, only those it returned. */
 function remoteContent(w: z.infer<typeof listed>) {
-  const buttons = w.buttons?.map((b): TemplateButton => (b.type === "URL" ? { type: b.type, text: b.text, url: b.url ?? "" } : b.type === "PHONE_NUMBER" ? { type: b.type, text: b.text, phone: b.phone_number ?? "" } : { type: b.type, text: b.text }));
+  const buttons = w.buttons === null ? null : w.buttons?.map((b): TemplateButton => (b.type === "URL" ? { type: b.type, text: b.text, url: b.url ?? "" } : b.type === "PHONE_NUMBER" ? { type: b.type, text: b.text, phone: b.phone_number ?? "" } : { type: b.type, text: b.text }));
   return {
     ...(w.header !== undefined ? { headerType: w.header?.type ?? "NONE", headerText: w.header?.type === "TEXT" ? (w.header.text ?? null) : null } : {}),
     ...(w.footer !== undefined ? { footer: w.footer || null } : {}),
