@@ -106,3 +106,6 @@ _(one entry per feature commit)_
 - A file's caption is now the message text.
 - New `GET /api/whatsapp/media/[id]`, scoped to the org and the lead. Only JPEG/PNG/WebP are shown inline; everything else downloads with `nosniff` and a sandbox CSP.
 - The thread shows photos inline and other files as download links, with "Downloading…" and "File not available any more" states.
+
+## fix whatsapp-thread (2026-12-22)
+- Opening any WhatsApp conversation showed "Something went wrong". Cause: `useEffect(() => endRef.current?.scrollIntoView(...))` returned scrollIntoView's value, which current Chrome makes a Promise; React treated it as the clean-up and threw "destroy is not a function". The effect now has a block body.

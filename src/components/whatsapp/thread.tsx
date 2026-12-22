@@ -98,7 +98,10 @@ export function WhatsAppThread({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leadId]);
 
-  useEffect(() => endRef.current?.scrollIntoView({ block: "end" }), [messages.length]);
+  // Braces matter: Chrome's scrollIntoView now returns a Promise, and an effect may only return a clean-up function.
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length]);
 
   async function send(payload: { body?: string; templateKey?: string }) {
     setSending(true);
