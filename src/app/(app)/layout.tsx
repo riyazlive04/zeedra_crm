@@ -7,6 +7,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { MODULE_KEYS, homeFor, moduleForPath } from "@/lib/modules";
 import { platformAdminEmails } from "@/lib/platform";
+import { wasiPlanNotice } from "@/lib/wa-connection";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const session = await requirePageSession();
@@ -14,7 +15,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // that result instead of issuing a second near-identical query for the same row.
   const [user, org, unread] = await Promise.all([
     getActiveUser(session.userId),
-    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { name: true, plan: true, billingStatus: true, trialEndsAt: true } }),
+    db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { name: true, plan: true, billingStatus: true, trialEndsAt: true, wasiStatus: true, wasiTrialEndsAt: true, wasiPaidUntil: true } }),
     db.notification.count({ where: { userId: session.userId, read: false } }),
   ]);
   // requirePageSession() already redirected away if this user weren't active, so it's here.
@@ -38,9 +39,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       : billing && billing.billingStatus === "CANCELED"
         ? { tone: "expired" as const, text: "Your subscription is canceled. Pick a plan in Settings → Billing to keep full access." }
         : null;
+  // Wasi trial/plan ending or payment-blocked: shown to whoever can pay (Settings → Integrations → Pay now).
+  const waNotice = can(session, "settings:manage") ? wasiPlanNotice(org) : null;
+  const banners = [
+    ...(trialBanner ? [{ ...trialBanner, href: "/settings?tab=billing" }] : []),
+    ...(waNotice ? [{ ...waNotice, href: "/settings?tab=integrations" }] : []),
+  ];
 
   return (
-    <AppShell user={{ ...user, roleLabel: ROLE_LABEL[user.role] }} orgName={org.name} perms={perms} unread={unread} trialBanner={trialBanner}
+    <AppShell user={{ ...user, roleLabel: ROLE_LABEL[user.role] }} orgName={org.name} perms={perms} unread={unread} banners={banners}
       impersonating={session.imp ? { adminName: session.imp.adminName } : null}
       platformAdmin={!session.imp && platformAdminEmails().includes(user.email.toLowerCase())}
     >

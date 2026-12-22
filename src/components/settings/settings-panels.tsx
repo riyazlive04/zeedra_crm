@@ -1126,9 +1126,9 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
                 </a>
               </div>
             )}
-            {w.status === "payment_needed" && (
-              <div className="rounded-lg bg-amber-50 p-3 text-amber-800">
-                Your WhatsApp plan needs payment. Messages will fail until it is paid.{" "}
+            {w.planNotice && (
+              <div className={`rounded-lg p-3 ${w.planNotice.tone === "expired" ? "bg-rose-50 text-rose-800" : "bg-amber-50 text-amber-800"}`}>
+                {w.planNotice.text}{" "}
                 <button type="button" className="font-medium underline disabled:opacity-60" onClick={payNow} disabled={paying}>
                   {paying ? "Opening…" : "Pay now"}
                 </button>

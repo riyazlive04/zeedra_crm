@@ -159,10 +159,16 @@
 
 ## fix(facebook-leads) wasi-account-links (2026-12-22)
 - `tests/wasi-account-links.test.ts`, 16 tests mapped to AC1–AC5 of `features/wasi-account-links.md`: purpose + tenant key sent; url returned and opened unchanged (fragment kept); each Wasi error's message; 401/402 set `wasiStatus` and never answer 401; non-https url → 502; no log contains the link; blocked pop-up creates no link; card has no Wasi-app link.
-- All passed first run. Regression: full suite 405/405 passed (worktree on origin/main 24731fd). `tsc --noEmit` clean.
+- All passed first run. Regression: full suite 405/405 passed (worktree on origin/main 24731fd). `tsc --noEmit` was clean on the code but not on this test file (a log-spy type); fixed in the wasi-plan-expiry commit.
 - Not tested automatically: the real Wasi/Facebook page in a browser (needs a tenant key).
 
 ### L1 Lead Pages (2026-12-22)
 - New `tests/lead-pages.test.ts` (8): `L1 AC1` ids stored as text / missing → `""`+null and still a lead; `L1 AC2` grouping (count, last time, 3 newest forms, FB/IG apart, skipped submissions counted, blank Pages counted apart), max 20, org isolation; `L1 AC3` card renders empty state, facebook.com link in new tab for digit ids, no link for non-digit ids, unknown-Page line (singular/plural).
 - Test setup: Vitest compiles JSX in classic mode, so the test sets `globalThis.React`.
 - Regression: wasi-leads 25, wasi-webhook 25, wasi-e2e 9, wasi-leads-cron 1, meta-leads 4; full suite 380/380 on this commit alone (445/445 with the uncommitted template work); `tsc --noEmit` clean. No failures in feature logic.
+
+## feat(wasi-plan-expiry) (2026-12-22)
+- `tests/wasi-plan-expiry.test.ts`, 12 tests for AC1–AC5: dates stored, missing field kept, unreadable → null; payment_needed → connected after a 200, then included in the lead catch-up; 402/network keep the status; deadline defers; blocked first, reconnect_needed skipped; notice texts (trial in IST, plan, past, >3 days, no dates, payment_needed never says "lost"); banner gated on settings:manage.
+- `tests/wasi-leads-cron.test.ts` updated on purpose: the order now includes the account check before the lead import, with a 30 s budget.
+- All passed first run. Full suite 427/427, `tsc --noEmit` clean.
+- Not tested automatically: how the banner looks in a browser.

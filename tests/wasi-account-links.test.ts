@@ -27,7 +27,7 @@ const API_KEY = "wasi_live_KEY123";
 const LINK = "https://wasi.test/link/facebook-pages#t=SECRET_TOKEN_abc123";
 const ctx = { params: Promise.resolve({}) };
 let fetchMock: Mock;
-let logs: Mock[] = [];
+let logs: { mock: { calls: unknown[][] } }[] = [];
 
 const reply = (status: number, body: unknown) => {
   fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));

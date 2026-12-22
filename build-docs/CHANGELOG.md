@@ -128,3 +128,9 @@ _(one entry per feature commit)_
 - "Connect Facebook Pages" was a link to Wasi's app, which needs a Wasi login and since 2026-12-22 has no Pages button (dead end; KL Solar Tecj couldn't connect). It is now a button: `POST /api/wasi/account-link` → Wasi `POST /api/v1/account/links {purpose}` → url opened as-is in a new tab; "Import recent leads" runs once when the tenant returns.
 - "Pay now" on the WhatsApp card uses the same flow with `purpose: "pay"` (works while Wasi answers 402).
 - Wasi errors shown in plain words (403 social_not_enabled, 409 lead_ads_unavailable, 409 no_plan, 401, 402, network). The link is never stored or logged.
+
+## feat(wasi-plan-expiry): warn before a Wasi trial or plan ends; unblock after payment (2026-12-22)
+- `Organization.wasiTrialEndsAt` / `wasiPaidUntil` (migration `20261222100000_wasi_plan_dates`), stored by `refreshAccount` from Wasi's `trial_ends_at` / `paid_until`.
+- The scheduled job re-checks every connected or payment-blocked tenant before the lead catch-up (30 s budget, blocked first). Paying now unblocks sends and leads within one run.
+- Notice on the WhatsApp card and as a banner for OWNER/ADMIN: "ends on <date>" from 3 days before; during a block, "sending is paused until payment. Facebook leads still arrive."
+- The CRM trial banner and the new one share one `banners` list in the app shell.

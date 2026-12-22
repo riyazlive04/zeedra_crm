@@ -43,6 +43,8 @@ model Organization {
   wasiAccountNotice    String? // latest account_update event from Meta (shown, never acted on)
   wasiAccountNoticeAt  DateTime?
   wasiLeadsCursor      String? // Wasi's next_since for GET /api/v1/leads; null = start from the oldest lead
+  wasiTrialEndsAt      DateTime? // Wasi's trial_ends_at (GET /api/v1/account); not the CRM's own trialEndsAt
+  wasiPaidUntil        DateTime? // Wasi's paid_until; null = no trial date / offline billing
   // Facebook & Instagram lead forms (through Wasi): when the last catch-up import finished
   metaLeadsSyncedAt DateTime?
   createdAt DateTime @default(now())

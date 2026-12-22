@@ -183,7 +183,14 @@ export function statusFromHttp(status: number): "reconnect_needed" | "payment_ne
   return status === 401 ? "reconnect_needed" : status === 402 ? "payment_needed" : null;
 }
 
-const accountResponse = z.object({ connected: z.boolean().optional(), display_name: z.string().nullish(), quality_rating: z.string().nullish() }).passthrough();
+// Wasi's plan dates: ISO time, null, or absent (absent = leave the stored value; unreadable = null).
+const planDate = z.unknown().transform((v) => {
+  const d = typeof v === "string" ? new Date(v) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+});
+const accountResponse = z
+  .object({ connected: z.boolean().optional(), display_name: z.string().nullish(), quality_rating: z.string().nullish(), trial_ends_at: planDate.optional(), paid_until: planDate.optional() })
+  .passthrough();
 
 /** Refreshes name, quality and status from GET /api/v1/account. Network trouble leaves the stored state unchanged. */
 export async function refreshAccount(orgId: string) {
@@ -207,8 +214,31 @@ export async function refreshAccount(orgId: string) {
       wasiStatus: a.data.connected === false ? "reconnect_needed" : "connected",
       ...(a.data.display_name !== undefined ? { wasiDisplayName: a.data.display_name } : {}),
       ...(a.data.quality_rating !== undefined ? { wasiQualityRating: a.data.quality_rating } : {}),
+      ...("trial_ends_at" in a.data ? { wasiTrialEndsAt: a.data.trial_ends_at } : {}),
+      ...("paid_until" in a.data ? { wasiPaidUntil: a.data.paid_until } : {}),
     },
   });
+}
+
+/**
+ * Scheduler: re-checks every usable or payment-blocked tenant with Wasi, blocked ones first, so paying unblocks sends
+ * and the lead catch-up within one run (not only when someone opens Settings), and plan dates stay current.
+ * refreshAccount never throws for Wasi trouble; tenants not reached by the deadline wait for the next run.
+ */
+export async function refreshWasiAccounts(deadline: number) {
+  const orgs = await db.organization.findMany({ where: { wasiStatus: { in: ["payment_needed", "connected"] } }, select: { id: true, wasiStatus: true } });
+  orgs.sort((a, b) => Number(b.wasiStatus === "payment_needed") - Number(a.wasiStatus === "payment_needed"));
+  let checked = 0;
+  for (const o of orgs) {
+    if (Date.now() >= deadline) break;
+    try {
+      await refreshAccount(o.id);
+      checked++;
+    } catch (e) {
+      console.error("[wasi] account check failed", o.id, e instanceof Error ? e.message : e);
+    }
+  }
+  return { wasiAccountsChecked: checked, wasiAccountsDeferred: orgs.length - checked };
 }
 
 export type AccountLinkPurpose = "facebook_pages" | "pay";

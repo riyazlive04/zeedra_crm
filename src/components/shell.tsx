@@ -50,7 +50,7 @@ export function AppShell({
   orgName,
   perms,
   unread: initialUnread,
-  trialBanner,
+  banners = [],
   impersonating,
   platformAdmin,
   children,
@@ -59,7 +59,8 @@ export function AppShell({
   orgName: string;
   perms: NavPerms;
   unread: number;
-  trialBanner?: { tone: "ending" | "expired"; text: string } | null;
+  /** Account notices across the top (CRM trial, WhatsApp plan); each links to where it is fixed. */
+  banners?: { tone: "ending" | "expired"; text: string; href: string }[];
   /** Set while a platform admin is viewing this workspace ("View as"). */
   impersonating?: { adminName: string } | null;
   /** The signed-in user can open the platform console. */
@@ -312,17 +313,19 @@ export function AppShell({
             </button>
           </div>
         )}
-        {trialBanner && !impersonating && (
-          <Link
-            href="/settings?tab=billing"
-            className={clsx(
-              "no-print flex items-center justify-center gap-2 px-4 py-2 text-center text-xs font-medium",
-              trialBanner.tone === "expired" ? "bg-rose-600 text-white hover:bg-rose-700" : "bg-amber-400 text-ink-950 hover:bg-amber-300",
-            )}
-          >
-            {trialBanner.text}
-          </Link>
-        )}
+        {!impersonating &&
+          banners.map((b) => (
+            <Link
+              key={b.text}
+              href={b.href}
+              className={clsx(
+                "no-print flex items-center justify-center gap-2 px-4 py-2 text-center text-xs font-medium",
+                b.tone === "expired" ? "bg-rose-600 text-white hover:bg-rose-700" : "bg-amber-400 text-ink-950 hover:bg-amber-300",
+              )}
+            >
+              {b.text}
+            </Link>
+          ))}
         <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>
     </div>
