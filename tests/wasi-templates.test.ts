@@ -27,12 +27,18 @@ import { TEMPLATE_SAMPLE_VARS } from "@/lib/template-vars";
 import { leadTemplateVars } from "@/lib/automation/engine";
 import { sendWhatsApp } from "@/lib/whatsapp";
 import { flowWarnings, type FlowGraph } from "@/lib/nurture/types";
-import { templateVariables } from "@/lib/text";
+import { templateKeyFromName, templateVariables } from "@/lib/text";
 import { toWasiName } from "@/lib/wasi-templates";
 import { completeConnect, startConnect } from "@/lib/wasi";
 import { POST as broadcastRoute } from "@/app/api/broadcasts/route";
 import { POST as whatsappRoute } from "@/app/api/whatsapp/route";
 import { runNurture } from "@/lib/nurture/engine";
+// T1 template builder (build-docs/features/template-builder.md, Contract).
+import { GET as headerRoute } from "@/app/api/templates/[id]/header/route";
+import { POST as automationCreateRoute } from "@/app/api/automations/route";
+import { PATCH as automationPatchRoute } from "@/app/api/automations/[id]/route";
+import { PATCH as flowPatchRoute } from "@/app/api/flows/[id]/route";
+import { customVariables } from "@/lib/template-vars";
 
 const KEY = "wasi_live_KEY123";
 const SECRET = "whsec_test_0123456789abcdef";
@@ -45,16 +51,62 @@ const stubFetch = (status: number, body: unknown) => {
   fetchMock = vi.fn(async () => (status === 204 ? new Response(null, { status }) : new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })));
   vi.stubGlobal("fetch", fetchMock);
 };
+/** The last Wasi call. A multipart body (T1 header file) gives `body` = the parsed `data` part and `file` = the `file` part. */
 const lastCall = () => {
   const [url, init] = fetchMock.mock.calls.at(-1) as [string, RequestInit];
-  return { url: String(url), method: init.method, auth: (init.headers as Record<string, string>).authorization, body: init.body ? JSON.parse(init.body as string) : undefined };
+  const form = init.body instanceof FormData ? init.body : undefined;
+  return {
+    url: String(url),
+    method: init.method,
+    auth: new Headers(init.headers).get("authorization") ?? undefined,
+    body: form ? JSON.parse(String(form.get("data"))) : init.body ? JSON.parse(init.body as string) : undefined,
+    file: (form?.get("file") ?? undefined) as Blob | undefined,
+  };
 };
 const req = (url: string, method: string, body?: unknown) =>
   new Request(`https://crm.test${url}`, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }) as never;
+const BASE = { key: "site_visit", name: "Site visit", category: "UTILITY", language: "en", body: BODY };
 const create = async (over: Record<string, unknown> = {}) => {
-  const res = await createRoute(req("/api/templates", "POST", { key: "site_visit", name: "Site visit", category: "UTILITY", language: "en", body: BODY, ...over }), { params: Promise.resolve({}) });
+  const res = await createRoute(req("/api/templates", "POST", { ...BASE, ...over }), { params: Promise.resolve({}) });
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
 };
+
+// T1 multipart: a `data` part (the JSON as a string) and a `file` part whose type is told by its magic bytes.
+type Kind = "jpeg" | "png" | "pdf" | "mp4" | "text";
+const MAGIC: Record<Kind, number[]> = {
+  jpeg: [0xff, 0xd8, 0xff, 0xe0],
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  pdf: [...Buffer.from("%PDF-1.7\n")],
+  mp4: [0x00, 0x00, 0x00, 0x18, ...Buffer.from("ftypmp42")],
+  text: [...Buffer.from("just some text")],
+};
+const MIME: Record<Kind, string> = { jpeg: "image/jpeg", png: "image/png", pdf: "application/pdf", mp4: "video/mp4", text: "text/plain" };
+const FILENAME: Record<Kind, string> = { jpeg: "offer.jpg", png: "offer.png", pdf: "brochure.pdf", mp4: "tour.mp4", text: "notes.txt" };
+/** A header file: `kind`'s magic bytes then filler. `type`/`name` can lie, as a browser's can. */
+const upload = (kind: Kind, o: { size?: number; type?: string; name?: string } = {}) => {
+  const bytes = new Uint8Array(Math.max(o.size ?? 256, MAGIC[kind].length)).fill(0x20);
+  bytes.set(MAGIC[kind]);
+  return { bytes, file: new File([bytes], o.name ?? FILENAME[kind], { type: o.type ?? MIME[kind] }) };
+};
+const sameBytes = async (blob: Blob | undefined, bytes: Uint8Array) => !!blob && Buffer.from(await blob.arrayBuffer()).equals(Buffer.from(bytes));
+const multipart = (url: string, method: string, data: unknown, file?: File) => {
+  const fd = new FormData();
+  fd.set("data", typeof data === "string" ? data : JSON.stringify(data));
+  if (file) fd.set("file", file);
+  return new Request(`https://crm.test${url}`, { method, body: fd }) as never;
+};
+const createForm = async (over: Record<string, unknown>, file?: File) => {
+  const res = await createRoute(multipart("/api/templates", "POST", { ...BASE, ...over }, file), { params: Promise.resolve({}) });
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+};
+const patchForm = async (id: string, body: Record<string, unknown>, file?: File) => {
+  const res = await patchRoute(multipart(`/api/templates/${id}`, "PATCH", body, file), { params: Promise.resolve({ id }) });
+  return { status: res.status, json: (await res.json()) as Record<string, unknown> };
+};
+const getHeader = (id: string) => headerRoute(req(`/api/templates/${id}/header`, "GET"), { params: Promise.resolve({ id }) });
+/** Stored T1 columns (typed loosely so this file doesn't depend on the generated client). */
+type Stored = { headerType: string; headerText: string | null; headerMediaData: Uint8Array | null; headerMediaMime: string | null; headerMediaName: string | null; headerMediaUrl: string | null; footer: string | null; buttons: unknown; paramExamples: unknown };
+const stored = async (where?: Record<string, unknown>) => (await tpl(where)) as unknown as Stored;
 const patch = async (id: string, body: Record<string, unknown>) => {
   const res = await patchRoute(req(`/api/templates/${id}`, "PATCH", body), { params: Promise.resolve({ id }) });
   return { status: res.status, json: (await res.json()) as Record<string, unknown> };
@@ -500,7 +552,8 @@ describe("W5 review fixes", () => {
       expect(await tpl()).toMatchObject({ active: false, name: "Old order note", body: "Hi {{1}}, your order is ready." });
     });
 
-    it("W5 fix 2: sync imports templates Zeedra can't fill as inactive", async () => {
+    // T1 AC6 changed this: custom named variables ({{customer_name}}) are fine now; only positional ones stay inactive.
+    it("W5 fix 2 + T1 AC6: sync imports positional templates as inactive; custom named variables are active", async () => {
       stubFetch(200, [
         { id: "p1", name: "positional", category: "Utility", language: "en_US", status: "approved", body: "Hi {{1}}, order {{2}} shipped." },
         { id: "u1", name: "unknown_var", category: "Utility", language: "en_US", status: "approved", body: "Hi {{customer_name}}, thanks." },
@@ -508,7 +561,7 @@ describe("W5 review fixes", () => {
       ]);
       expect((await sync()).json).toMatchObject({ imported: 3 });
       expect(await tpl({ key: "positional" })).toMatchObject({ active: false, wasiStatus: "approved" });
-      expect((await tpl({ key: "unknown_var" })).active).toBe(false);
+      expect((await tpl({ key: "unknown_var" })).active).toBe(true);
       expect((await tpl({ key: "fine" })).active).toBe(true);
     });
   });
@@ -607,3 +660,450 @@ describe("W5 review fixes", () => {
   });
 });
 
+
+// T1 template builder: build-docs/features/template-builder.md AC1–AC6 and its Contract (AC7 is checked in the browser).
+const OFFER = "Hi {{name}}, your solar system now costs {{offer_price}} after subsidy. Reply to book.";
+const SAMPLES = { offer_price: "₹1,20,000" };
+const URL_BTN = { type: "URL", text: "See offer", url: "https://solar.example.com/offer" };
+const QR_BTN = { type: "QUICK_REPLY", text: "Call me" };
+const PHONE_BTN = { type: "PHONE_NUMBER", text: "Call us", phone: "+919840055500" };
+const count = () => db.messageTemplate.count({ where: { organizationId: orgId } });
+/** Every T1 refusal: 400 naming the field, Wasi not called, nothing stored. */
+const expectRefused = async (r: { status: number; json: Record<string, unknown> }, field: RegExp, storedBefore = 0) => {
+  expect(r.status).toBe(400);
+  expect(JSON.stringify(r.json)).toMatch(field); // the message (or its details) names the field
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(await count()).toBe(storedBefore);
+};
+
+describe("T1 AC1: header, footer, buttons and own variables with samples reach Wasi", () => {
+  it("T1 AC1: text header, {{name}} + {{offer_price}} with a sample, footer, URL + quick-reply buttons → saved and submitted with all of them", async () => {
+    const footer = "Reply STOP to opt out";
+    const r = await create({ headerType: "TEXT", headerText: "Diwali offer", body: OFFER, footer, buttons: [URL_BTN, QR_BTN], paramExamples: SAMPLES });
+    expect(r.status).toBe(200);
+    expect(r.json.wasiError).toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const c = lastCall();
+    expect(c).toMatchObject({ url: "https://wasi.test/api/v1/templates", method: "POST", auth: `Bearer ${KEY}` });
+    expect(c.file).toBeUndefined();
+    expect(c.body).toEqual({
+      name: "site_visit", category: "Utility", language: "en_US", body: OFFER,
+      bodyParamExamples: { name: "Ravi", offer_price: "₹1,20,000" },
+      header: { type: "TEXT", text: "Diwali offer" },
+      footer,
+      buttons: [{ type: "URL", text: "See offer", url: "https://solar.example.com/offer" }, { type: "QUICK_REPLY", text: "Call me" }],
+    });
+    expect(await stored()).toMatchObject({ headerType: "TEXT", headerText: "Diwali offer", footer, buttons: [URL_BTN, QR_BTN], paramExamples: SAMPLES, headerMediaData: null });
+    expect(await tpl()).toMatchObject({ wasiTemplateId: "tpl_1", wasiStatus: "pending" });
+  });
+
+  it("T1 AC1: a phone button reaches Wasi as phone_number", async () => {
+    expect((await create({ body: OFFER, paramExamples: SAMPLES, buttons: [PHONE_BTN] })).status).toBe(200);
+    expect(lastCall().body.buttons).toEqual([{ type: "PHONE_NUMBER", text: "Call us", phone_number: expect.stringMatching(/919840055500$/) }]);
+  });
+
+  it("T1 AC1: a sample typed for a Zeedra variable overrides the built-in one", async () => {
+    expect((await create({ body: OFFER, paramExamples: { ...SAMPLES, name: "Priya" } })).status).toBe(200);
+    expect(lastCall().body.bodyParamExamples).toEqual({ name: "Priya", offer_price: "₹1,20,000" });
+  });
+
+  it("T1 AC1: the largest allowed button set (7 quick replies, 2 links, 1 phone; 10 in all) is accepted", async () => {
+    const qr = Array.from({ length: 7 }, (_, i) => ({ type: "QUICK_REPLY", text: `Option ${i + 1}` }));
+    const buttons = [...qr, URL_BTN, { ...URL_BTN, text: "Brochure", url: "https://solar.example.com/b" }, PHONE_BTN];
+    const r = await create({ body: OFFER, paramExamples: SAMPLES, buttons });
+    expect(r.status).toBe(200);
+    expect(lastCall().body.buttons).toHaveLength(10);
+  });
+
+  it("T1 AC1: customVariables() lists the body variables Zeedra doesn't fill", () => {
+    expect(customVariables(OFFER)).toEqual(["offer_price"]);
+    expect(customVariables(BODY)).toEqual([]);
+  });
+});
+
+describe("T1 AC2: a header file reaches Wasi as multipart, and again on every edit", () => {
+  it("T1 AC2: an image header uploaded with the template → Wasi gets multipart data + file; the file is stored", async () => {
+    const { bytes, file } = upload("png");
+    const r = await createForm({ headerType: "IMAGE", body: OFFER, paramExamples: SAMPLES }, file);
+    expect(r.status).toBe(200);
+    expect(r.json.hasHeaderFile).toBe(true);
+    expect(r.json).not.toHaveProperty("headerMediaData");
+    const c = lastCall();
+    expect(c).toMatchObject({ url: "https://wasi.test/api/v1/templates", method: "POST", auth: `Bearer ${KEY}` });
+    expect(c.body).toMatchObject({ name: "site_visit", body: OFFER, header: { type: "IMAGE" }, bodyParamExamples: { offer_price: "₹1,20,000" } });
+    expect(await sameBytes(c.file, bytes)).toBe(true);
+    expect(c.file?.type).toBe("image/png");
+    const s = await stored();
+    expect(s).toMatchObject({ headerType: "IMAGE", headerMediaMime: "image/png", headerMediaName: "offer.png", headerMediaUrl: null });
+    expect(Buffer.from(s.headerMediaData!).equals(Buffer.from(bytes))).toBe(true);
+  });
+
+  it("T1 AC2: JPEG (image), MP4 (video) and PDF (document) are recognised by their bytes", async () => {
+    for (const [kind, headerType] of [["jpeg", "IMAGE"], ["mp4", "VIDEO"], ["pdf", "DOCUMENT"]] as const) {
+      const { bytes, file } = upload(kind);
+      const r = await createForm({ key: `h_${kind}`, headerType, body: OFFER, paramExamples: SAMPLES }, file);
+      expect(r.status).toBe(200);
+      expect(lastCall().body.header).toEqual({ type: headerType });
+      expect(await sameBytes(lastCall().file, bytes)).toBe(true);
+      expect((await stored({ key: `h_${kind}` })).headerMediaMime).toBe(MIME[kind]);
+    }
+  });
+
+  it("T1 AC2: editing the text of a submitted template with a stored file PUTs the file again", async () => {
+    const { bytes, file } = upload("png");
+    const first = await createForm({ headerType: "IMAGE", body: OFFER, paramExamples: SAMPLES }, file);
+    stubFetch(200, { id: "tpl_1", status: "pending" });
+    const newBody = "Hello {{name}}, the offer price is {{offer_price}} this week. Reply to book.";
+    const r = await patch(String(first.json.id), { body: newBody });
+    expect(r.status).toBe(200);
+    expect(r.json).not.toHaveProperty("headerMediaData");
+    const c = lastCall();
+    expect(c).toMatchObject({ url: "https://wasi.test/api/v1/templates/tpl_1", method: "PUT", body: { body: newBody, header: { type: "IMAGE" } } });
+    expect(await sameBytes(c.file, bytes)).toBe(true);
+  });
+
+  it("T1 AC2: a new file on edit replaces the stored one and is what Wasi gets", async () => {
+    const first = await createForm({ headerType: "IMAGE", body: OFFER, paramExamples: SAMPLES }, upload("png").file);
+    stubFetch(200, { id: "tpl_1", status: "pending" });
+    const { bytes, file } = upload("jpeg", { size: 512 });
+    const r = await patchForm(String(first.json.id), { body: OFFER.replace("Reply", "Please reply") }, file);
+    expect(r.status).toBe(200);
+    expect(lastCall().method).toBe("PUT");
+    expect(await sameBytes(lastCall().file, bytes)).toBe(true);
+    const s = await stored();
+    expect(s.headerMediaMime).toBe("image/jpeg");
+    expect(Buffer.from(s.headerMediaData!).equals(Buffer.from(bytes))).toBe(true);
+  });
+
+  // Assumption: a footer/button/header change is a content change, so it goes back to review like a body change.
+  it("T1 AC2: changing only the footer of a submitted template PUTs it with the file", async () => {
+    const { bytes, file } = upload("png");
+    const first = await createForm({ headerType: "IMAGE", body: OFFER, paramExamples: SAMPLES }, file);
+    stubFetch(200, { id: "tpl_1", status: "pending" });
+    expect((await patch(String(first.json.id), { footer: "Offer valid till Sunday" })).status).toBe(200);
+    expect(lastCall()).toMatchObject({ method: "PUT", body: { footer: "Offer valid till Sunday" } });
+    expect(await sameBytes(lastCall().file, bytes)).toBe(true);
+  });
+
+  it("T1 AC2: a public https link instead of a file → JSON with headerMediaUrl, sent again on edit", async () => {
+    const link = "https://cdn.example.com/tour.mp4";
+    const first = await create({ headerType: "VIDEO", headerMediaUrl: link, body: OFFER, paramExamples: SAMPLES });
+    expect(first.status).toBe(200);
+    expect(first.json.hasHeaderFile).toBe(false);
+    expect(lastCall().file).toBeUndefined();
+    expect(lastCall().body).toMatchObject({ header: { type: "VIDEO" }, headerMediaUrl: link });
+    stubFetch(200, { id: "tpl_1", status: "pending" });
+    await patch(String(first.json.id), { body: OFFER.replace("Reply", "Please reply") });
+    expect(lastCall()).toMatchObject({ method: "PUT", body: { headerMediaUrl: link } });
+  });
+
+  it("T1 AC2: PATCH to headerType NONE (or TEXT) clears the stored file and link", async () => {
+    const png = upload("png").bytes;
+    const a = await seedTemplate({ key: "with_file", active: false, headerType: "IMAGE", headerMediaData: Buffer.from(png), headerMediaMime: "image/png", headerMediaName: "offer.png" });
+    const b = await seedTemplate({ key: "with_link", active: false, headerType: "VIDEO", headerMediaUrl: "https://cdn.example.com/tour.mp4" });
+    expect((await patch(a.id, { headerType: "NONE" })).status).toBe(200);
+    const r = await patch(b.id, { headerType: "TEXT", headerText: "Solar tour" });
+    expect(r.status).toBe(200);
+    expect(r.json.hasHeaderFile).toBe(false);
+    expect(await stored({ key: "with_file" })).toMatchObject({ headerType: "NONE", headerMediaData: null, headerMediaMime: null, headerMediaName: null, headerMediaUrl: null });
+    expect(await stored({ key: "with_link" })).toMatchObject({ headerType: "TEXT", headerText: "Solar tour", headerMediaData: null, headerMediaUrl: null });
+    expect((await getHeader(a.id)).status).toBe(404);
+  });
+});
+
+describe("T1 AC3: rule violations are refused with a clear message; Wasi is not called; nothing is stored", () => {
+  const ok = { body: OFFER, paramExamples: SAMPLES };
+  const qr = (n: number) => Array.from({ length: n }, (_, i) => ({ type: "QUICK_REPLY", text: `Option ${i + 1}` }));
+  const cases: [string, Record<string, unknown>, RegExp][] = [
+    ["a custom variable with no sample", { body: OFFER, paramExamples: {} }, /offer_price/],
+    ["a blank sample", { paramExamples: { offer_price: "   " } }, /offer_price|sample/i],
+    ["a sample over 200 characters", { paramExamples: { offer_price: "x".repeat(201) } }, /offer_price|sample/i],
+    ["{{1}} (numbered variable)", { body: "Hi {{1}}, your offer is ready. Reply to book." }, /\{\{1\}\}|name/i],
+    ["a variable at the very start of the body", { body: "{{name}}, your offer is ready. Reply to book." }, /start|first|begin/i],
+    ["a variable at the very end of the body (after trimming)", { body: "Your offer is ready, {{name}}\n  " }, /end|last/i],
+    ["11 buttons", { buttons: qr(11) }, /button/i],
+    ["3 URL buttons", { buttons: [URL_BTN, URL_BTN, URL_BTN].map((b, i) => ({ ...b, text: `Link ${i}` })) }, /button|link|url/i],
+    ["2 phone buttons", { buttons: [PHONE_BTN, { ...PHONE_BTN, text: "Call office" }] }, /button|phone/i],
+    ["quick replies not grouped together", { buttons: [QR_BTN, URL_BTN, { type: "QUICK_REPLY", text: "Later" }] }, /quick|button/i],
+    ["a wa.me link button", { buttons: [{ ...URL_BTN, url: "https://wa.me/919840055500" }] }, /wa\.me|whatsapp|link|url/i],
+    ["a whatsapp.com link button", { buttons: [{ ...URL_BTN, url: "https://api.whatsapp.com/send?phone=919840055500" }] }, /whatsapp|link|url/i],
+    ["an http (not https) link button", { buttons: [{ ...URL_BTN, url: "http://solar.example.com/offer" }] }, /https|link|url/i],
+    ["a phone button without a full number", { buttons: [{ ...PHONE_BTN, phone: "98400" }] }, /phone|number/i],
+    ["button text over 25 characters", { buttons: [{ ...QR_BTN, text: "x".repeat(26) }] }, /button|text/i],
+    ["headerText over 60 characters", { headerType: "TEXT", headerText: "x".repeat(61) }, /header/i],
+    ["a text header without text", { headerType: "TEXT" }, /header/i],
+    ["a text header with {{x}}", { headerType: "TEXT", headerText: "Offer for {{name}}" }, /header/i],
+    ["a footer over 60 characters", { footer: "x".repeat(61) }, /footer/i],
+    ["a footer with {{x}}", { footer: "Thanks {{name}}" }, /footer/i],
+    ["a media header with neither a file nor a link", { headerType: "IMAGE" }, /header|file|link/i],
+    ["a private-host link: http://127.0.0.1", { headerType: "IMAGE", headerMediaUrl: "http://127.0.0.1/offer.png" }, /link|url|https|address|host/i],
+    ["a private-host link: https://10.0.0.5", { headerType: "IMAGE", headerMediaUrl: "https://10.0.0.5/offer.png" }, /link|url|address|host|private/i],
+    ["a private-host link: https://localhost", { headerType: "IMAGE", headerMediaUrl: "https://localhost/offer.png" }, /link|url|address|host|private/i],
+  ];
+
+  it.each(cases)("T1 AC3: refuses %s", async (_label, over, field) => {
+    await expectRefused(await create({ ...ok, ...over }), field);
+  });
+
+  it("T1 AC3: refuses link and quick-reply buttons interleaved (URL, quick reply, URL): Meta keeps each kind together", async () => {
+    await expectRefused(await create({ ...ok, buttons: [URL_BTN, QR_BTN, { ...URL_BTN, text: "Brochure" }] }), /quick|button/i);
+  });
+
+  it("T1 decision: Meta-only rules (samples, variable at the start or end) apply only on Wasi; structural rules apply to every org", async () => {
+    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: null, wasiApiKeyEnc: null } });
+    const local = await create({ key: "local_edge", body: "{{name}}, your price is {{offer_price}}", paramExamples: {} });
+    expect(local.status).toBe(200);
+    for (const over of [{ body: "Hi {{1}}, your offer is ready." }, { buttons: [{ ...URL_BTN, url: "https://wa.me/919840055500" }] }, { buttons: [{ ...QR_BTN, text: "x".repeat(26) }] }])
+      await expectRefused(await create({ ...ok, key: "local_bad", ...over }), /name|button|wa\.me|text/i, 1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("T1 decision: the shared rules module gives the editor the same answers (Meta-only rules only with wasi)", async () => {
+    const { templateErrors, isPublicHttpsUrl, linkError } = await import("@/lib/template-rules");
+    const draft = { name: "Offer", key: "", metaTemplateName: "", body: "{{name}}, pay {{offer_price}}", headerType: "NONE" as const, headerText: "", headerMediaUrl: "", hasFile: false, footer: "", buttons: [], samples: {} };
+    expect(templateErrors(draft)).toEqual({});
+    expect(Object.keys(templateErrors(draft, { wasi: true })).sort()).toEqual(["body", "sample.offer_price"]);
+    expect(isPublicHttpsUrl("https://cdn.example.com/a.png")).toBe(true);
+    for (const u of ["https://localhost/a.png", "https://10.0.0.5/a.png", "https://[::1]/a.png", "https://intranet/a.png", "https://files.corp/a.png", "https://user:pw@cdn.example.com/a.png"]) expect(isPublicHttpsUrl(u)).toBe(false);
+    expect(linkError("http://cdn.example.com/a.png")).toMatch(/https/);
+    expect(linkError("https://192.168.1.4/a.png")).toMatch(/private/);
+    expect(linkError("https://api.whatsapp.com/send", { button: true })).toMatch(/wa\.me|whatsapp/i);
+  });
+
+  it("T1 AC3: refuses a header file over 4 MB and asks for a link", async () => {
+    const r = await createForm({ ...ok, headerType: "IMAGE" }, upload("png", { size: 4 * 1024 * 1024 + 1 }).file);
+    await expectRefused(r, /link/i);
+  });
+
+  it("T1 AC3: refuses a file whose bytes don't match headerType (the browser's type and name are ignored)", async () => {
+    const mismatches: [string, File][] = [
+      ["IMAGE", upload("pdf").file],
+      ["VIDEO", upload("png").file],
+      ["DOCUMENT", upload("jpeg").file],
+      ["IMAGE", upload("text", { type: "image/png", name: "offer.png" }).file], // lies about being a PNG
+    ];
+    for (const [headerType, file] of mismatches) await expectRefused(await createForm({ ...ok, headerType }, file), /file|header|type|image|video|document|pdf/i);
+  });
+
+  it("T1 AC3: refuses a multipart upload whose data part isn't JSON", async () => {
+    const res = await createRoute(multipart("/api/templates", "POST", "{not json", upload("png").file), { params: Promise.resolve({}) });
+    expect(res.status).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await count()).toBe(0);
+  });
+
+  it("T1 AC3: PATCH is checked the same way: a wa.me button on an existing template is refused and nothing changes", async () => {
+    const t = await seedTemplate({ wasiTemplateId: "tpl_1", wasiStatus: "approved", metaTemplateName: "site_visit" });
+    const r = await patch(t.id, { buttons: [{ ...URL_BTN, url: "https://wa.me/919840055500" }] });
+    await expectRefused(r, /wa\.me|whatsapp|link|url/i, 1);
+    expect(await stored()).toMatchObject({ buttons: null, body: BODY });
+  });
+});
+
+// AC4 (key from the name) is the "template-auto-key" block at the end of this file.
+
+describe("T1 AC5: an existing body-only template submits exactly the same request as before (regression)", () => {
+  it("T1 AC5: create sends byte-identical JSON {name, category, language, body, bodyParamExamples}", async () => {
+    expect((await create()).status).toBe(200);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://wasi.test/api/v1/templates");
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("content-type")).toBe("application/json");
+    expect(init.body).toBe(JSON.stringify({ name: "site_visit", category: "Utility", language: "en_US", body: BODY, bodyParamExamples: { name: "Ravi", kw: "3.3", date: "Sat, 25 Oct" } }));
+  });
+
+  it("T1 AC5: the builder's empty values (no header, no footer, no buttons, no samples) change nothing", async () => {
+    expect((await create({ headerType: "NONE", footer: null, buttons: [], paramExamples: {} })).status).toBe(200);
+    expect((fetchMock.mock.calls[0] as [string, RequestInit])[1].body).toBe(
+      JSON.stringify({ name: "site_visit", category: "Utility", language: "en_US", body: BODY, bodyParamExamples: { name: "Ravi", kw: "3.3", date: "Sat, 25 Oct" } }),
+    );
+  });
+
+  it("T1 AC5: editing a body-only template PUTs byte-identical JSON {body, bodyParamExamples}", async () => {
+    const t = await seedTemplate({ wasiTemplateId: "tpl_1", wasiStatus: "approved", metaTemplateName: "site_visit" });
+    stubFetch(200, { id: "tpl_1", status: "pending" });
+    const newBody = "Hello {{name}}, we visit on {{date}} at {{time}}. Thanks!";
+    expect((await patch(t.id, { body: newBody })).status).toBe(200);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toBe(JSON.stringify({ body: newBody, bodyParamExamples: { name: "Ravi", date: "Sat, 25 Oct", time: "11:00 AM" } }));
+  });
+});
+
+describe("T1 AC6: sync imports header, footer, buttons and samples; custom named variables are active", () => {
+  const RICH = {
+    id: "tpl_20", name: "diwali_offer", category: "Marketing", language: "en_US", status: "approved",
+    body: "Hi {{name}}, your system now costs {{offer_price}} with {{bonus_item}} free. Reply to book.",
+    header: { type: "TEXT", text: "Diwali offer" },
+    footer: "Reply STOP to opt out",
+    buttons: [
+      { type: "URL", text: "See offer", url: "https://solar.example.com/offer" },
+      { type: "PHONE_NUMBER", text: "Call us", phone_number: "+919840055500" },
+      { type: "QUICK_REPLY", text: "Not now" },
+    ],
+    bodyParamExamples: { name: "Ravi", offer_price: "₹1,20,000", bonus_item: "a smart meter" },
+  };
+
+  it("T1 AC6: a Wasi template with a header, buttons, a footer and custom variables + examples is imported active with paramExamples", async () => {
+    stubFetch(200, [RICH, { id: "p1", name: "positional", category: "Utility", language: "en_US", status: "approved", body: "Hi {{1}}, order {{2}} shipped.", header: { type: "TEXT", text: "Order" } }]);
+    expect((await sync()).json).toMatchObject({ imported: 2 });
+    expect(await stored({ key: "diwali_offer" })).toMatchObject({
+      active: true, wasiTemplateId: "tpl_20", wasiStatus: "approved", category: "MARKETING",
+      headerType: "TEXT", headerText: "Diwali offer", footer: "Reply STOP to opt out",
+      buttons: [
+        { type: "URL", text: "See offer", url: "https://solar.example.com/offer" },
+        { type: "PHONE_NUMBER", text: "Call us", phone: expect.stringMatching(/919840055500$/) },
+        { type: "QUICK_REPLY", text: "Not now" },
+      ],
+      paramExamples: { offer_price: "₹1,20,000", bonus_item: "a smart meter" },
+    });
+    expect(await tpl({ key: "positional" })).toMatchObject({ active: false, wasiStatus: "approved" });
+  });
+});
+
+describe("T1 Contract: header file storage and access", () => {
+  it("T1 Contract: GET /api/templates and create responses never contain headerMediaData and do contain hasHeaderFile", async () => {
+    const created = await createForm({ headerType: "IMAGE", body: OFFER, paramExamples: SAMPLES }, upload("png").file);
+    expect(created.json).not.toHaveProperty("headerMediaData");
+    expect(created.json.hasHeaderFile).toBe(true);
+    await seedTemplate({ key: "plain" });
+    const rows = (await (await listRoute(req("/api/templates", "GET"), { params: Promise.resolve({}) })).json()) as Record<string, unknown>[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row).not.toHaveProperty("headerMediaData");
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.hasHeaderFile]))).toEqual({ site_visit: true, plain: false });
+  });
+
+  it("T1 Contract: GET …/header serves a PNG inline, nosniff, no-store", async () => {
+    const { bytes } = upload("png");
+    const t = await seedTemplate({ headerType: "IMAGE", headerMediaData: Buffer.from(bytes), headerMediaMime: "image/png", headerMediaName: "offer.png" });
+    const res = await getHeader(t.id);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^image\/png/);
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("cache-control")).toMatch(/no-store/);
+    expect(res.headers.get("content-disposition") ?? "inline").toMatch(/^inline/);
+    expect(Buffer.from(await res.arrayBuffer()).equals(Buffer.from(bytes))).toBe(true);
+  });
+
+  it("T1 Contract: GET …/header serves a PDF as an attachment", async () => {
+    const { bytes } = upload("pdf");
+    const t = await seedTemplate({ headerType: "DOCUMENT", headerMediaData: Buffer.from(bytes), headerMediaMime: "application/pdf", headerMediaName: "brochure.pdf" });
+    const res = await getHeader(t.id);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-disposition")).toMatch(/^attachment/);
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+  });
+
+  it("T1 Contract: GET …/header is 404 with no file and for another organisation's template, 403 without templates:manage", async () => {
+    const none = await seedTemplate({ key: "no_file" });
+    expect((await getHeader(none.id)).status).toBe(404);
+    const other = await db.organization.create({ data: { name: "Other", slug: `o-${crypto.randomUUID()}`, apiKey: crypto.randomUUID(), settings: DEFAULT_SETTINGS as object } });
+    const theirs = await db.messageTemplate.create({
+      data: { organizationId: other.id, key: "theirs", name: "Theirs", body: BODY, headerType: "IMAGE", headerMediaData: Buffer.from(upload("png").bytes), headerMediaMime: "image/png" } as Prisma.MessageTemplateUncheckedCreateInput,
+    });
+    expect((await getHeader(theirs.id)).status).toBe(404);
+    const mine = await seedTemplate({ key: "mine", headerType: "IMAGE", headerMediaData: Buffer.from(upload("png").bytes), headerMediaMime: "image/png" });
+    session.role = "FIELD_SALES";
+    expect((await getHeader(mine.id)).status).toBe(403);
+  });
+});
+
+describe("T1 Contract: sending and pickers with custom variables", () => {
+  const PHONE = "919811111111";
+  const seedOffer = (key = "offer") => seedTemplate({ key, body: OFFER, paramExamples: SAMPLES, metaTemplateName: key, wasiTemplateId: `tpl_${key}`, wasiStatus: "approved" });
+
+  it("T1 Contract: sendWhatsApp with a custom variable missing throws and doesn't call Wasi", async () => {
+    await seedOffer();
+    await expect(sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { name: "Ravi" } })).rejects.toThrow('Template "offer" needs a value for {{offer_price}}');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("T1 Contract: sendWhatsApp with the value → Wasi gets it in params; a missing Zeedra variable still gets -", async () => {
+    await seedOffer();
+    stubFetch(200, { messages: [{ id: "wamid.1" }], id: "wamid.1" });
+    await sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { name: "Ravi", offer_price: "₹1,20,000" } });
+    expect(lastCall().body).toMatchObject({ type: "template", template: "offer", params: { name: "Ravi", offer_price: "₹1,20,000" } });
+    await sendWhatsApp({ orgId, phone: PHONE, templateKey: "offer", vars: { offer_price: "₹99,000" } });
+    expect(lastCall().body.params).toEqual({ name: "-", offer_price: "₹99,000" });
+  });
+
+  const OWN_VARS = /own variables/;
+  it("T1 Contract: the automations save API (create and edit) refuses a template with custom variables", async () => {
+    await seedOffer();
+    await seedTemplate({ key: "plain" });
+    const rule = (templateKey: string) => ({ name: "Offer rule", trigger: "LEAD_CREATED", actions: [{ type: "SEND_WHATSAPP", templateKey }] });
+    const refused = await automationCreateRoute(req("/api/automations", "POST", rule("offer")), { params: Promise.resolve({}) });
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toMatch(OWN_VARS);
+    expect(await db.automationRule.count({ where: { organizationId: orgId } })).toBe(0);
+    const ok = await automationCreateRoute(req("/api/automations", "POST", rule("plain")), { params: Promise.resolve({}) });
+    expect(ok.status).toBe(200);
+    const { id } = (await ok.json()) as { id: string };
+    const edit = await automationPatchRoute(req(`/api/automations/${id}`, "PATCH", { actions: rule("offer").actions }), { params: Promise.resolve({ id }) });
+    expect(edit.status).toBe(400);
+    expect(((await edit.json()) as { error: string }).error).toMatch(OWN_VARS);
+  });
+
+  it("T1 Contract: the flows save API refuses a message step with a template that has custom variables", async () => {
+    await seedOffer();
+    const flow = await db.flow.create({ data: { organizationId: orgId, name: "Nurture", graph: { nodes: [], edges: [] }, settings: {} } });
+    const graph: FlowGraph = {
+      nodes: [
+        { id: "t", position: { x: 0, y: 0 }, data: { kind: "trigger", trigger: "LEAD_CREATED", keywords: [], conditions: [] } },
+        { id: "m", position: { x: 0, y: 0 }, data: { kind: "message", templateKey: "offer", body: "", buttons: [] } },
+      ],
+      edges: [{ id: "e", source: "t", sourceHandle: "next", target: "m" }],
+    };
+    const res = await flowPatchRoute(req(`/api/flows/${flow.id}`, "PATCH", { active: false, graph }), { params: Promise.resolve({ id: flow.id }) });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(OWN_VARS);
+    expect((await db.flow.findUniqueOrThrow({ where: { id: flow.id } })).graph).toEqual({ nodes: [], edges: [] });
+  });
+
+  it("T1 Contract: the broadcasts save API refuses a template with custom variables", async () => {
+    await seedOffer();
+    await db.broadcast.deleteMany();
+    const res = await broadcastRoute(req("/api/broadcasts", "POST", { name: "Offer", templateKey: "offer", audience: {} }), { params: Promise.resolve({}) });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toMatch(OWN_VARS);
+    expect(await db.broadcast.count({ where: { organizationId: orgId } })).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// Template key from the name: build-docs/features/template-auto-key.md AC1–AC4 (AC5 checked in the browser). This is T1 AC4.
+describe("T1 AC4: key from the name (template-auto-key)", () => {
+  const keys = async () => (await db.messageTemplate.findMany({ where: { organizationId: orgId }, select: { key: true }, orderBy: { createdAt: "asc" } })).map((t) => t.key);
+
+  it("template-auto-key AC1: no key (missing or blank) → the key is made from the name and used as the WhatsApp name", async () => {
+    expect((await create({ key: undefined, name: "Site Visit Reminder!" })).status).toBe(200);
+    expect(lastCall().body.name).toBe("site_visit_reminder");
+    expect((await create({ key: "  ", name: "Quote sent" })).status).toBe(200);
+    expect(await keys()).toEqual(["site_visit_reminder", "quote_sent"]);
+  });
+
+  it("template-auto-key AC2: the same name again → _2, then _3", async () => {
+    for (let i = 0; i < 3; i++) expect((await create({ key: undefined, name: "Welcome" })).status).toBe(200);
+    expect(await keys()).toEqual(["welcome", "welcome_2", "welcome_3"]);
+  });
+
+  it("template-auto-key AC3: a non-Latin or symbol-only name → template; a long name → 40 characters or fewer", async () => {
+    expect(templateKeyFromName("வணக்கம்")).toBe("template");
+    expect(templateKeyFromName("!!! ?")).toBe("template");
+    expect(templateKeyFromName("A")).toBe("template");
+    expect(templateKeyFromName("x".repeat(35) + " y")).toBe("x".repeat(35));
+    await create({ key: undefined, name: "வணக்கம்" });
+    await create({ key: undefined, name: "வணக்கம் 2" });
+    expect((await create({ key: undefined, name: "Very long ".repeat(8) })).status).toBe(200); // names are capped at 80
+    const k = await keys();
+    expect(k.slice(0, 2)).toEqual(["template", "template_2"]);
+    expect(k[2].length).toBeLessThanOrEqual(40);
+    expect(k[2]).toMatch(/^[a-z0-9_]{2,40}$/);
+  });
+
+  it("template-auto-key AC4: a typed key is used as given; the same typed key again → 409", async () => {
+    expect((await create({ key: "my_key", name: "Anything" })).status).toBe(200);
+    const dup = await create({ key: "my_key", name: "Other" });
+    expect(dup.status).toBe(409);
+    expect(await keys()).toEqual(["my_key"]);
+  });
+});

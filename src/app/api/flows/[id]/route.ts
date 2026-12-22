@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
 import { sanitizeGraph, validateFlow, type FlowGraph } from "@/lib/nurture/types";
 import { parseGraph, stopRunsOnMissingSteps } from "@/lib/nurture/engine";
+import { assertAutomatable } from "@/lib/wasi-templates";
 
 type P = { id: string };
 
@@ -43,10 +44,7 @@ export const PATCH = route<P>("automations:manage", async ({ req, session, param
   }
   // Templates referenced by message nodes must exist in this org.
   const keys = graph.nodes.flatMap((n) => (n.data.kind === "message" && n.data.templateKey ? [n.data.templateKey] : []));
-  if (keys.length) {
-    const found = await db.messageTemplate.count({ where: { organizationId: session.orgId, key: { in: keys } } });
-    if (found < new Set(keys).size) throw new ApiError(400, "A message step uses a template that no longer exists");
-  }
+  await assertAutomatable(session.orgId, keys, "A message step uses a template that no longer exists");
   const updated = await db.flow.update({
     where: { id: flow.id },
     data: {

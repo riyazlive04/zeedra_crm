@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { whatsappView } from "@/lib/wa-connection";
 import { wasiConnectConfigured } from "@/lib/wasi";
+import { publicTemplate } from "@/lib/wasi-templates";
 import { leadPages } from "@/lib/services/wasi-leads";
 import clsx from "clsx";
 import { requirePageSession } from "@/lib/auth";
@@ -95,7 +96,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               ).map((r) => ({ id: r.id, name: r.name, baseRole: r.baseRole, modules: Array.isArray(r.modules) ? (r.modules as string[]) : [], userCount: r._count.users }))}
             />
           )}
-          {tab === "templates" && <TemplatesPanel templates={await db.messageTemplate.findMany({ where: { organizationId: session.orgId }, orderBy: { name: "asc" } })} wasi={org.wasiStatus} />}
+          {tab === "templates" && <TemplatesPanel templates={(await db.messageTemplate.findMany({ where: { organizationId: session.orgId }, omit: { headerMediaData: true }, orderBy: { name: "asc" } })).map(publicTemplate)} wasi={org.wasiStatus} />}
           {tab === "integrations" && (
             <IntegrationsPanel
               facebookLeads={{

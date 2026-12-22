@@ -1,41 +1,54 @@
-import { route, parseBody } from "@/lib/api";
+import { route } from "@/lib/api";
 import { db } from "@/lib/db";
 import { ApiError } from "@/lib/errors";
-import { deleteWasiTemplate, httpFor, submitTemplate, toWasiName } from "@/lib/wasi-templates";
-import { assertSubmittable, notConnected, templateSchema } from "../schema";
+import { deleteWasiTemplate, httpFor, publicTemplate, submitTemplate, toWasiName } from "@/lib/wasi-templates";
+import { assertContent, assertWasiName, contentChanged, contentData, nextContent, notConnected, readTemplateRequest, templateSchema } from "../schema";
 
 type P = { id: string };
 
+export const maxDuration = 60; // a header file goes on to Wasi in the same request
+
 /**
- * For an organisation on Wasi: a submitted template whose text changed goes back to Meta review (PUT) before it
- * is saved, so Zeedra never holds text WhatsApp doesn't have; a template not yet submitted is submitted (retry).
+ * JSON, or multipart with a header file. For an organisation on Wasi: a submitted template whose content changed goes
+ * back to Meta review (PUT, with the header file again) before it is saved, so Zeedra never holds a template WhatsApp
+ * doesn't have; a template not yet submitted is submitted (retry). `headerType` NONE or TEXT clears the stored file and link.
  */
 export const PATCH = route<P>("templates:manage", async ({ req, session, params }) => {
-  const body = await parseBody(req, templateSchema.omit({ key: true }).partial());
+  const { input, file } = await readTemplateRequest(req, templateSchema.omit({ key: true }).partial());
   const t = await db.messageTemplate.findFirst({ where: { id: params.id, organizationId: session.orgId } });
   if (!t) throw new ApiError(404, "Template not found");
+  const content = nextContent(t, input, file);
+  const changed = contentChanged(t, content);
+  const data = { name: input.name, category: input.category, metaTemplateName: input.metaTemplateName, language: input.language, active: input.active, ...contentData(content, t) };
   const org = await db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: { wasiStatus: true } });
-  if (!org.wasiStatus) return db.messageTemplate.update({ where: { id: t.id }, data: body });
+  if (!org.wasiStatus) {
+    if (changed) assertContent(content, { wasi: false });
+    return publicTemplate(await db.messageTemplate.update({ where: { id: t.id }, data }));
+  }
 
-  const next = { ...t, ...body, metaTemplateName: body.metaTemplateName === undefined ? t.metaTemplateName : body.metaTemplateName };
+  const next = {
+    ...t, ...content,
+    name: input.name ?? t.name, category: input.category ?? t.category, language: input.language ?? t.language, active: input.active ?? t.active,
+    metaTemplateName: input.metaTemplateName === undefined ? t.metaTemplateName : input.metaTemplateName,
+  };
   if (t.wasiTemplateId && (next.category !== t.category || next.language !== t.language || toWasiName(next.metaTemplateName || t.key) !== t.metaTemplateName))
     throw new ApiError(400, "WhatsApp doesn't allow changing the category, language or WhatsApp name of a submitted template. Create a new template instead.");
-  const bodyChanged = next.body !== t.body;
-  const willSubmit = org.wasiStatus === "connected" && (t.wasiTemplateId ? bodyChanged : next.active);
+  const willSubmit = org.wasiStatus === "connected" && (t.wasiTemplateId ? changed : next.active);
   // An old template with variables Zeedra can't fill can still be renamed or deactivated.
-  if (bodyChanged || (next.metaTemplateName ?? null) !== t.metaTemplateName || willSubmit) assertSubmittable(next.body, next.metaTemplateName || t.key);
+  if (changed || willSubmit) assertContent(content, { wasi: true });
+  if (changed || (next.metaTemplateName ?? null) !== t.metaTemplateName || willSubmit) assertWasiName(next.metaTemplateName || t.key);
 
-  if (t.wasiTemplateId && bodyChanged) {
-    if (org.wasiStatus !== "connected") throw new ApiError(409, "WhatsApp needs attention in Settings, Integrations, before this template's text can change.");
-    const r = await submitTemplate(session.orgId, { ...t, body: next.body });
+  if (t.wasiTemplateId && changed) {
+    if (org.wasiStatus !== "connected") throw new ApiError(409, "WhatsApp needs attention in Settings, Integrations, before this template's content can change.");
+    const r = await submitTemplate(session.orgId, next);
     if (r.error) throw new ApiError(r.template.wasiStatus === "missing" ? 409 : 400, r.error);
-    return db.messageTemplate.update({ where: { id: t.id }, data: body });
+    return publicTemplate(await db.messageTemplate.update({ where: { id: t.id }, data }));
   }
-  const saved = await db.messageTemplate.update({ where: { id: t.id }, data: body });
-  if (saved.wasiTemplateId || !saved.active) return saved;
-  if (org.wasiStatus !== "connected") return { ...saved, wasiError: notConnected };
+  const saved = await db.messageTemplate.update({ where: { id: t.id }, data });
+  if (saved.wasiTemplateId || !saved.active) return publicTemplate(saved);
+  if (org.wasiStatus !== "connected") return { ...publicTemplate(saved), wasiError: notConnected };
   const r = await submitTemplate(session.orgId, saved);
-  return r.error ? { ...r.template, wasiError: r.error } : r.template;
+  return r.error ? { ...publicTemplate(r.template), wasiError: r.error } : publicTemplate(r.template);
 });
 
 export const DELETE = route<P>("templates:manage", async ({ session, params }) => {

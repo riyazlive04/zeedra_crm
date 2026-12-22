@@ -8,7 +8,8 @@ import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { Plus, Trash2, Copy, RefreshCw, CheckCircle2, XCircle, CalendarDays, MessageCircle, Sparkles, KeyRound, Globe, Clock, CreditCard, Check } from "lucide-react";
 import { Avatar, Badge, Button, Card, CardHeader, Field, ProgressBar, type Tone } from "../ui";
-import { TEMPLATE_SAMPLE_VARS } from "@/lib/template-vars";
+import { bodyVariables, isBuiltInVar } from "@/lib/template-rules";
+import { HEADER_LABEL, TemplateEditor, parseButtons, statusBadge, type Template } from "./template-editor";
 import { Modal } from "../modal";
 import { NumberInput, Segmented, YesNo } from "../form-controls";
 import { api } from "@/lib/client";
@@ -18,7 +19,7 @@ import type { OrgSettings } from "@/lib/settings";
 import { ROLE_LABEL } from "@/lib/rbac";
 import { ROLES } from "@/lib/validators";
 import { PROJECT_STAGES } from "@/lib/defaults";
-import { humanize, templateVariables, renderTemplate, formatINR } from "@/lib/text";
+import { humanize, templateVariables, formatINR } from "@/lib/text";
 import { useEffect } from "react";
 import type { PlanDef } from "@/lib/billing/plans";
 import type { WhatsAppView } from "@/lib/wa-connection";
@@ -1291,33 +1292,11 @@ export function ConnectGoogle({ email }: { email: string | null }) {
 
 /* ── Templates ───────────────────────────────────────────────────────── */
 
-export interface Template {
-  id: string;
-  key: string;
-  name: string;
-  category: string;
-  metaTemplateName: string | null;
-  wasiTemplateId: string | null;
-  wasiStatus: string | null;
-  rejectionReason: string | null;
-  language: string;
-  body: string;
-  active: boolean;
-}
+export type { Template };
 
-const WA_STATUS: Record<string, [Tone, string]> = {
-  approved: ["green", "Approved"],
-  pending: ["amber", "In review"],
-  rejected: ["rose", "Rejected"],
-  paused: ["orange", "Paused by WhatsApp"],
-  disabled: ["red", "Disabled by WhatsApp"],
-  missing: ["slate", "Missing in WhatsApp"],
-};
-const unfillable = (body: string) => templateVariables(body).filter((v) => !Object.hasOwn(TEMPLATE_SAMPLE_VARS, v));
-const statusBadge = (s: string | null) => {
-  const [tone, label] = (s && WA_STATUS[s]) || ["slate", "Not submitted"];
-  return <Badge tone={tone}>{label}</Badge>;
-};
+/** Numbered ({{1}}) variables can't be sent; custom named ones only from the inbox until T3. */
+const numbered = (body: string) => templateVariables(body).filter((v) => /^\d/.test(v));
+const customVars = (body: string) => bodyVariables(body).filter((v) => !isBuiltInVar(v));
 
 /** `wasi` = the organisation's Wasi connection status; null = not on Wasi, templates are local only. */
 export function TemplatesPanel({ templates, wasi = null }: { templates: Template[]; wasi?: string | null }) {
@@ -1363,10 +1342,13 @@ export function TemplatesPanel({ templates, wasi = null }: { templates: Template
                 <code className="text-[11px] text-slate-400">{t.key}</code>
                 <Badge tone={t.category === "MARKETING" ? "violet" : "blue"}>{humanize(t.category)}</Badge>
                 {wasi || t.wasiStatus ? statusBadge(t.wasiStatus) : <Badge tone="slate">Session message</Badge>}
+                {t.headerType && t.headerType !== "NONE" && <Badge tone="slate">{HEADER_LABEL[t.headerType as keyof typeof HEADER_LABEL] ?? humanize(t.headerType)} header</Badge>}
+                {parseButtons(t.buttons).length > 0 && <Badge tone="slate">{parseButtons(t.buttons).length} {parseButtons(t.buttons).length === 1 ? "button" : "buttons"}</Badge>}
                 {!t.active && <Badge tone="rose">Inactive</Badge>}
               </div>
               {t.wasiStatus === "rejected" && t.rejectionReason && <p className="mt-1 text-xs text-rose-700">Meta&apos;s reason: {humanize(t.rejectionReason)}</p>}
-              {wasi && unfillable(t.body).length > 0 && <p className="mt-1 text-xs text-amber-700">Uses variables Zeedra can&apos;t fill ({unfillable(t.body).map((v) => `{{${v}}}`).join(", ")}). Edit the text before using it.</p>}
+              {wasi && numbered(t.body).length > 0 && <p className="mt-1 text-xs text-amber-700">Uses numbered variables ({numbered(t.body).map((v) => `{{${v}}}`).join(", ")}). Edit the text before using it.</p>}
+              {customVars(t.body).length > 0 && <p className="mt-1 text-xs text-amber-700">Has its own variables ({customVars(t.body).map((v) => `{{${v}}}`).join(", ")}). It can be sent from the inbox only for now.</p>}
               <p className="mt-1 line-clamp-2 whitespace-pre-wrap text-xs text-slate-500">{t.body}</p>
             </div>
             <Button size="xs" onClick={() => setEdit(t)}>
@@ -1377,128 +1359,6 @@ export function TemplatesPanel({ templates, wasi = null }: { templates: Template
       </ul>
       {edit && <TemplateEditor t={edit === "new" ? null : edit} wasi={wasi} onClose={() => setEdit(null)} />}
     </Card>
-  );
-}
-
-function TemplateEditor({ t, wasi, onClose }: { t: Template | null; wasi: string | null; onClose: () => void }) {
-  const [f, setF] = useState({ key: t?.key ?? "", name: t?.name ?? "", category: t?.category ?? "UTILITY", metaTemplateName: t?.metaTemplateName ?? "", language: t?.language ?? "en", body: t?.body ?? "Hi {{name}}, ", active: t?.active ?? true });
-  // After a create whose submit failed the template exists, so saving again updates (and resubmits) it.
-  const [saved, setSaved] = useState(t);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const { save } = useSaver();
-  const router = useRouter();
-  const toast = useToast();
-  const vars = templateVariables(f.body);
-  const locked = !!saved?.wasiTemplateId; // WhatsApp keeps name, category and language once submitted
-  async function submit() {
-    setBusy(true);
-    setError(null);
-    try {
-      const body = { name: f.name, category: f.category, metaTemplateName: f.metaTemplateName || null, language: f.language, body: f.body, active: f.active };
-      const r = saved
-        ? await api<Template & { wasiError?: string }>(`/api/templates/${saved.id}`, { method: "PATCH", body })
-        : await api<Template & { wasiError?: string }>("/api/templates", { method: "POST", body: { ...body, key: f.key } });
-      router.refresh();
-      if (r.wasiError) {
-        setSaved(r);
-        setError(r.wasiError);
-        toast.error("Saved in Zeedra, not submitted to WhatsApp", r.wasiError);
-        return;
-      }
-      toast.success(saved ? "Template saved" : "Template created", r.wasiStatus === "pending" ? "Submitted to Meta for review" : undefined);
-      onClose();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Could not save";
-      setError(msg);
-      toast.error("Could not save", msg);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      size="lg"
-      title={saved ? `Edit · ${saved.name}` : "New template"}
-      footer={
-        <>
-          {saved && (
-            <Button variant="ghost" className="mr-auto text-rose-600" onClick={async () => (await save(undefined, "Template deleted", `/api/templates/${saved.id}`, "DELETE")) && onClose()}>
-              <Trash2 className="h-4 w-4" /> Delete
-            </Button>
-          )}
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} onClick={submit}>
-            {wasi && !locked ? "Save and submit" : "Save"}
-          </Button>
-        </>
-      }
-    >
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-3">
-          {error && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
-          {wasi && saved && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-              WhatsApp status: {statusBadge(saved.wasiStatus)}
-              {saved.wasiStatus === "rejected" && saved.rejectionReason && <span className="text-rose-700">{humanize(saved.rejectionReason)}</span>}
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Name">
-              <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-            </Field>
-            <Field label="Key">
-              <input className="input font-mono text-xs" disabled={!!saved} value={f.key} onChange={(e) => setF({ ...f, key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} />
-            </Field>
-            <Field label="Category">
-              <select className="input" disabled={locked} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
-                <option value="UTILITY">Utility</option>
-                <option value="MARKETING">Marketing</option>
-              </select>
-            </Field>
-            <Field label="Language">
-              <select className="input" disabled={locked} value={f.language} onChange={(e) => setF({ ...f, language: e.target.value })}>
-                {[["en", "English"], ["ta", "Tamil"], ["hi", "Hindi"], ["te", "Telugu"], ["kn", "Kannada"], ["ml", "Malayalam"], ["mr", "Marathi"], ["gu", "Gujarati"], ["bn", "Bengali"]].map(([v, l]) => (
-                  <option key={v} value={v}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          {wasi && (
-            <Field label="WhatsApp name" hint={locked ? "WhatsApp doesn't allow changing the name, category or language after submitting." : "Lowercase letters, digits and _. Leave empty to use the key."}>
-              <input className="input font-mono text-xs" disabled={locked} placeholder={f.key} value={f.metaTemplateName} onChange={(e) => setF({ ...f, metaTemplateName: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "_") })} />
-            </Field>
-          )}
-          {saved?.wasiStatus === "approved" && f.body !== saved.body && (
-            <p className="text-xs text-amber-700">Changing the text sends it back to Meta for review. Until it&apos;s approved again, it only reaches customers who wrote in the last 24 hours.</p>
-          )}
-          <Field label="Message">
-            <textarea className="input min-h-[180px] font-mono text-xs" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} />
-          </Field>
-          <div className="flex flex-wrap gap-1">
-            {Object.keys(TEMPLATE_SAMPLE_VARS).map((v) => (
-              <button key={v} type="button" onClick={() => setF({ ...f, body: `${f.body}{{${v}}}` })} className="rounded border border-slate-200 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 hover:border-sun-400">
-                {`{{${v}}}`}
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} className="accent-amber-500" /> Active
-          </label>
-        </div>
-        <div>
-          <div className="label">Preview</div>
-          <div className="rounded-xl p-4" style={{ backgroundColor: "#efeae2" }}>
-            <div className="ml-auto max-w-[90%] whitespace-pre-wrap rounded-lg rounded-tr-none bg-[#d9fdd3] px-3 py-2 text-[13px] shadow-sm">{renderTemplate(f.body, TEMPLATE_SAMPLE_VARS)}</div>
-          </div>
-          <p className="mt-2 text-[11px] text-slate-500">Variables used: {vars.length ? vars.join(", ") : "none"}</p>
-        </div>
-      </div>
-    </Modal>
   );
 }
 

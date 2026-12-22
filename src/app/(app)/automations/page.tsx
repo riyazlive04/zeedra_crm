@@ -1,5 +1,6 @@
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { customVariables } from "@/lib/template-vars";
 import { PageHeader, StatCard } from "@/components/ui";
 import { AutomationsBoard, type Rule } from "@/components/automations-board";
 import { Zap, MessageCircle, Activity } from "lucide-react";
@@ -11,7 +12,9 @@ export default async function AutomationsPage() {
   const since = new Date(Date.now() - 7 * 86_400_000);
   const [rules, templates, autoMsgs] = await Promise.all([
     db.automationRule.findMany({ where: { organizationId: session.orgId }, orderBy: { createdAt: "asc" } }),
-    db.messageTemplate.findMany({ where: { organizationId: session.orgId }, select: { key: true, name: true }, orderBy: { name: "asc" } }),
+    db.messageTemplate.findMany({ where: { organizationId: session.orgId }, select: { key: true, name: true, body: true }, orderBy: { name: "asc" } })
+      // Templates with the user's own variables can't be automated until T3.
+      .then((ts) => ts.filter((t) => !customVariables(t.body).length).map(({ key, name }) => ({ key, name }))),
     db.whatsAppMessage.count({ where: { organizationId: session.orgId, automated: true, createdAt: { gte: since } } }),
   ]);
   const errors = await db.automationRun.findMany({

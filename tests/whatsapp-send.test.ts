@@ -79,10 +79,10 @@ describe("W4 AC1: documented request shapes with the tenant's bearer key; 201 st
 
   it("W4 AC1: template → {to, type:template, template, params} by variable name, no language field, empty values sent as '-'", async () => {
     const orgId = await connectedOrg();
-    await addTemplate(orgId, { key: "quote", body: "Hi {{name}}, your {{kw}} kW quote is ready. {{name}}, call {{phone}}", metaTemplateName: "quote_ready", wasiStatus: "approved" }); // W5: only approved templates go out as templates
-    const r = await sendWhatsApp({ orgId, phone: PHONE, templateKey: "quote", vars: { name: "Ravi", kw: 5, phone: "  " } });
+    await addTemplate(orgId, { key: "quote", body: "Hi {{name}}, your {{kw}} kW quote is ready. {{name}}, call {{companyPhone}}", metaTemplateName: "quote_ready", wasiStatus: "approved" }); // W5: only approved templates go out as templates
+    const r = await sendWhatsApp({ orgId, phone: PHONE, templateKey: "quote", vars: { name: "Ravi", kw: 5, companyPhone: "  " } }); // T1: only Zeedra's own variables fall back to "-"
 
-    expect(sent().body).toEqual({ to: PHONE, type: "template", template: "quote_ready", params: { name: "Ravi", kw: "5", phone: "-" } });
+    expect(sent().body).toEqual({ to: PHONE, type: "template", template: "quote_ready", params: { name: "Ravi", kw: "5", companyPhone: "-" } });
     expect(r.status).toBe("SENT");
     expect((await stored(r.id)).body).toBe("Hi Ravi, your 5 kW quote is ready. Ravi, call   ");
   });

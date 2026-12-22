@@ -1,6 +1,7 @@
 import { requirePageSession } from "@/lib/auth";
 import { isWhatsAppConnected, waConnectionSelect } from "@/lib/wa-connection";
 import { db } from "@/lib/db";
+import { customVariables } from "@/lib/template-vars";
 import { can } from "@/lib/rbac";
 import { PageHeader } from "@/components/ui";
 import { NurtureHome } from "@/components/nurture/nurture-home";
@@ -15,7 +16,9 @@ export default async function NurturePage({ searchParams }: { searchParams: Prom
     db.organization.findUniqueOrThrow({ where: { id: session.orgId }, select: waConnectionSelect }),
     db.flow.findMany({ where: { organizationId: session.orgId }, orderBy: { updatedAt: "desc" }, select: { id: true, name: true, description: true, active: true, updatedAt: true, graph: true } }),
     db.flowRun.groupBy({ by: ["flowId", "status"], where: { organizationId: session.orgId }, _count: true }),
-    db.messageTemplate.findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true, body: true, wasiStatus: true }, orderBy: { name: "asc" } }),
+    db.messageTemplate
+      .findMany({ where: { organizationId: session.orgId, active: true }, select: { key: true, name: true, body: true, wasiStatus: true }, orderBy: { name: "asc" } })
+      .then((ts) => ts.filter((t) => !customVariables(t.body).length)), // the user's own variables: inbox only until T3
     db.whatsAppMessage.groupBy({ by: ["status", "automated"], where: { organizationId: session.orgId, direction: "OUT", createdAt: { gte: since } }, _count: true }),
     db.whatsAppMessage.count({ where: { organizationId: session.orgId, direction: "IN", createdAt: { gte: since } } }),
     db.lead.count({ where: { organizationId: session.orgId, whatsappOptIn: false } }),

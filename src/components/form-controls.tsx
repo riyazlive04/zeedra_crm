@@ -33,6 +33,7 @@ export function Segmented<T extends string>({ value, onChange, options }: { valu
         <button
           type="button"
           key={o.value}
+          aria-pressed={value === o.value}
           onClick={() => onChange(value === o.value ? null : o.value)}
           className={clsx(
             "rounded-lg border px-2.5 py-1 text-xs font-medium transition",

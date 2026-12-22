@@ -1,3 +1,5 @@
+import { templateVariables } from "./text";
+
 /**
  * Every {{variable}} a WhatsApp template can use, with a sample value. Keys = leadTemplateVars (automation/engine.ts)
  * plus the extras appointments, quotations and projects pass. Used for the editor preview and, through Wasi,
@@ -10,3 +12,6 @@ export const TEMPLATE_SAMPLE_VARS: Record<string, string | number> = {
   date: "Sat, 25 Oct", time: "11:00 AM", quoteNumber: "QT-2026-00042", validUntil: "6 Nov 2026", quoteLink: "https://app.example.com/q/AbC123",
   projectStage: "Installation", projectCode: "PR-00042",
 };
+
+/** Variables in a body that aren't Zeedra's own (the user's, like {{offer_price}}, or numbered ones): Zeedra has no value for them. */
+export const customVariables = (body: string) => templateVariables(body).filter((v) => !Object.hasOwn(TEMPLATE_SAMPLE_VARS, v));

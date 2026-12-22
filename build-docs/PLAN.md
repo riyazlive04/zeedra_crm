@@ -1,4 +1,44 @@
-# PLAN: Zeedra on Wasi (WhatsApp and Facebook leads)
+# PLAN: WhatsApp template builder (like WhatsApp Manager)
+
+Status: **approved** (2026-12-22), including both behaviour changes below. T1 built and pushed 2026-12-22 (editor browser check by the owner after deploy); next: T2.
+
+## Goal and scope
+Tenants create WhatsApp templates in Zeedra the way they do in Meta's WhatsApp Manager: header, body with their own variables and sample values, footer, buttons and a live preview. Zeedra then sends those templates with the right values.
+
+**In scope:**
+- Template builder: name (key auto-filled), category, language, header (none / text / image / video / document), body with any named variables + sample values, footer, buttons (quick reply, URL, phone), live preview.
+- Submitting all of it to Meta through Wasi (`POST/PUT /api/v1/templates`).
+- Custom variable values at send time: a form in the inbox; fixed values per step in automations, nurture flows and broadcasts.
+
+**Out of scope (Wasi doesn't support them; requests for the Wasi owner):**
+- Numbered variables (`{{1}}`).
+- Variables in header text or URL buttons.
+- Copy-code buttons, carousels, Authentication templates, limited-time offers.
+
+**Platform limit:** Vercel refuses request bodies over 4.5 MB. Header files are uploaded through Zeedra only up to 4 MB; larger videos or PDFs use a public `https` link (Wasi's `headerMediaUrl`).
+
+## Project memory
+- Zeedra holds no Meta token; templates go through Wasi only (2026-12-21). Kept.
+- Only `approved` templates are sent as templates; paused or disabled ones are blocked (W4/W5). Kept.
+- Today an unknown variable is refused on save, and a missing value is sent as `-`. **Changed:** any named variable is allowed if it has a sample. A missing value now blocks the send with a clear message instead of sending `-`.
+- Facebook Pages stay connected through Wasi's page (2026-12-22). Not touched.
+- Replaces the paused `template-auto-key` change (its code is in the working tree, uncommitted). It becomes part of T1.
+
+## Features (priority order)
+| # | Feature | Doc |
+|---|---------|-----|
+| T1 | Template builder: model, editor, preview, submit header/footer/buttons/samples to Wasi, key from name | [template-builder](features/template-builder.md) |
+| T2 | Send templates with custom values from the inbox and lead page | [template-send-values](features/template-send-values.md) |
+| T3 | Custom values in automations, nurture flows, broadcasts and quotation sends | [template-values-automated](features/template-values-automated.md) |
+
+## Build order
+- T1 → T2 → T3. T2 needs T1's variable list and samples; T3 reuses T2's value check.
+- Until T3 ships, a template with custom variables can be created and sent by hand, but it can't be picked in automations, flows or broadcasts. The pickers hide it, with a note.
+- **Each feature:** design doc → implement → tests → regression → docs → commit and push.
+
+---
+
+# PLAN (done): Zeedra on Wasi (WhatsApp and Facebook leads)
 
 Status: **approved** (2026-12-21). W1–W8 built and tested (2026-12-21); next: go-live steps, then Wasi's four requested items once confirmed. Replaces the "WASI Tech Provider service" plan; see MEMORY.
 

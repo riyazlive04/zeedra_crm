@@ -2,8 +2,10 @@ import "server-only";
 import { Prisma, type MessageTemplate } from "@prisma/client";
 import { z } from "zod";
 import { db } from "./db";
+import { ApiError } from "./errors";
 import { templateVariables } from "./text";
-import { TEMPLATE_SAMPLE_VARS } from "./template-vars";
+import { customVariables, TEMPLATE_SAMPLE_VARS } from "./template-vars";
+import { HEADER_TYPES, LIMITS, MEDIA_HEADERS, VAR_NAME, type TemplateButton } from "./template-rules";
 import { statusFromHttp, wasiRequest, WasiKeyError } from "./wasi";
 
 // W5: WhatsApp templates are submitted to Meta through Wasi (build-docs/features/wasi-templates.md).
@@ -24,15 +26,62 @@ const fromWasiLanguage = (l: string) => (l === "en_US" ? "en" : l);
 const toWasiCategory = (c: string) => (c === "MARKETING" ? "Marketing" : "Utility");
 const fromWasiCategory = (c: unknown) => (c === "Marketing" ? "MARKETING" : c === "Utility" ? "UTILITY" : null);
 
-/** Variables in the body that Zeedra has no value (and no Meta sample) for. */
-export const unknownTemplateVars = (body: string) => templateVariables(body).filter((v) => !Object.hasOwn(TEMPLATE_SAMPLE_VARS, v));
-const paramExamples = (body: string) => Object.fromEntries(templateVariables(body).map((v) => [v, String(TEMPLATE_SAMPLE_VARS[v])]));
+// T1 template builder (build-docs/features/template-builder.md): header, footer, buttons, the user's own variables.
+
+const record = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+/** Meta's sample for each body variable: the user's sample, else Zeedra's own. Undefined for a variable that has neither. */
+const sampleOf = (t: Pick<MessageTemplate, "paramExamples">, v: string) => {
+  const own = record(t.paramExamples)[v];
+  return typeof own === "string" && own ? own : Object.hasOwn(TEMPLATE_SAMPLE_VARS, v) ? String(TEMPLATE_SAMPLE_VARS[v]) : undefined;
+};
+
+/** Header, footer, buttons and link, only those that are set: a body-only template sends exactly what it sent before T1. */
+function extras(t: MessageTemplate) {
+  const buttons = Array.isArray(t.buttons) ? (t.buttons as TemplateButton[]) : [];
+  return {
+    ...(t.headerType !== "NONE" ? { header: t.headerType === "TEXT" ? { type: "TEXT", text: t.headerText } : { type: t.headerType } } : {}),
+    ...(t.footer ? { footer: t.footer } : {}),
+    ...(buttons.length
+      ? { buttons: buttons.map((b) => (b.type === "URL" ? { type: b.type, text: b.text, url: b.url } : b.type === "PHONE_NUMBER" ? { type: b.type, text: b.text, phone_number: b.phone } : { type: b.type, text: b.text })) }
+      : {}),
+    ...(MEDIA_HEADERS.includes(t.headerType) && !t.headerMediaData && t.headerMediaUrl ? { headerMediaUrl: t.headerMediaUrl } : {}),
+  };
+}
+
+/** JSON, or multipart (`data` + `file`) when the template has a stored header file: Wasi needs it on every submit and edit. */
+function withFile(t: MessageTemplate, json: Record<string, unknown>): Record<string, unknown> | FormData {
+  if (!MEDIA_HEADERS.includes(t.headerType) || !t.headerMediaData) return json;
+  const form = new FormData();
+  form.set("data", JSON.stringify(json));
+  form.set("file", new Blob([new Uint8Array(t.headerMediaData)], { type: t.headerMediaMime ?? "application/octet-stream" }), t.headerMediaName || "header");
+  return form;
+}
+
+export const CUSTOM_VARIABLES_BLOCKED = "This template has its own variables; it can be sent from the inbox only for now";
+
+/**
+ * Automations, flows and broadcasts can't fill the user's own variables yet (T3): refuses those templates.
+ * Also refuses keys this organisation doesn't have, with `missing` as the message.
+ */
+export async function assertAutomatable(orgId: string, keys: string[], missing: string) {
+  if (!keys.length) return;
+  const found = await db.messageTemplate.findMany({ where: { organizationId: orgId, key: { in: keys } }, select: { body: true } });
+  if (found.length < new Set(keys).size) throw new ApiError(400, missing);
+  if (found.some((t) => customVariables(t.body).length)) throw new ApiError(400, CUSTOM_VARIABLES_BLOCKED);
+}
+
+/** A template as the API and pages return it: never the header file's bytes (served by /api/templates/[id]/header). */
+export function publicTemplate<T extends { headerMediaMime: string | null; headerMediaData?: unknown }>(t: T): Omit<T, "headerMediaData"> & { hasHeaderFile: boolean } {
+  const { headerMediaData: _bytes, ...rest } = t;
+  return { ...rest, hasHeaderFile: t.headerMediaMime != null };
+}
 
 type Call = { ok: true; data: unknown } | { ok: false; status: number; error: string };
 
 /** Wasi's `{error: {code, message, details}}` as one readable line. */
 function wasiError(data: unknown, status: number): string {
-  const e = (data as { error?: { message?: unknown; details?: unknown } } | null)?.error;
+  const e = (data as { error?: { code?: unknown; message?: unknown; details?: unknown } } | null)?.error;
+  if (e?.code === "template_name_taken") return "That WhatsApp name is already used. Change the WhatsApp name and save again.";
   const msg = typeof e?.message === "string" && e.message ? e.message : `WhatsApp (Wasi) refused the request (HTTP ${status})`;
   const details = Array.isArray(e?.details)
     ? e.details.map((d) => (typeof d === "string" ? d : typeof d?.message === "string" ? d.message : "")).filter(Boolean)
@@ -78,12 +127,15 @@ const created = z.object({ id: idString.optional(), status: z.string().optional(
 export async function submitTemplate(orgId: string, t: MessageTemplate): Promise<{ template: MessageTemplate; error: string | null }> {
   const name = wasiNameOf(t);
   if (!name) return { template: t, error: "The WhatsApp name needs at least one letter or digit." };
-  const unknown = unknownTemplateVars(t.body);
-  if (unknown.length) return { template: t, error: `Unknown variable {{${unknown[0]}}}.` };
-  const bodyParamExamples = paramExamples(t.body);
+  const vars = templateVariables(t.body);
+  const noSample = vars.find((v) => sampleOf(t, v) === undefined);
+  if (noSample) return { template: t, error: `Add a sample for {{${noSample}}}.` };
+  if (MEDIA_HEADERS.includes(t.headerType) && !t.headerMediaData && !t.headerMediaUrl)
+    return { template: t, error: "Header: add the header file again, or a public https link to it. WhatsApp needs it on every edit." };
+  const bodyParamExamples = Object.fromEntries(vars.map((v) => [v, sampleOf(t, v)!]));
   const r = t.wasiTemplateId
-    ? await call(orgId, "PUT", `/api/v1/templates/${encodeURIComponent(t.wasiTemplateId)}`, { body: t.body, bodyParamExamples })
-    : await call(orgId, "POST", "/api/v1/templates", { name, category: toWasiCategory(t.category), language: toWasiLanguage(t.language), body: t.body, bodyParamExamples });
+    ? await call(orgId, "PUT", `/api/v1/templates/${encodeURIComponent(t.wasiTemplateId)}`, withFile(t, { body: t.body, bodyParamExamples, ...extras(t) }))
+    : await call(orgId, "POST", "/api/v1/templates", withFile(t, { name, category: toWasiCategory(t.category), language: toWasiLanguage(t.language), body: t.body, bodyParamExamples, ...extras(t) }));
   if (!r.ok) {
     if (t.wasiTemplateId && r.status === 404) {
       // Gone from Wasi: the next save submits it as new.
@@ -160,13 +212,34 @@ const listed = z.object({
   language: z.string().max(20).default("en_US"),
   status: z.string().optional(),
   body: z.string().nullish(),
+  // T1: undefined = Wasi didn't say (left as it is); null = none.
+  header: z.object({ type: z.preprocess((v) => (typeof v === "string" ? v.toUpperCase() : v), z.enum(HEADER_TYPES)), text: z.string().max(LIMITS.headerText).nullish() }).nullish().catch(undefined),
+  footer: z.string().max(LIMITS.footer).nullish().catch(undefined),
+  buttons: z
+    .array(z.object({ type: z.enum(["QUICK_REPLY", "URL", "PHONE_NUMBER"]), text: z.string().max(LIMITS.buttonText), url: z.string().max(2000).nullish(), phone_number: z.string().max(20).nullish() }))
+    .max(LIMITS.buttons)
+    .nullish()
+    .catch(undefined),
+  bodyParamExamples: z.record(z.union([z.string().max(LIMITS.sample), z.number()]).transform(String)).nullish().catch(undefined),
 });
+
+/** Header, footer, buttons and samples from Wasi's list, only those it returned. */
+function remoteContent(w: z.infer<typeof listed>) {
+  const buttons = w.buttons?.map((b): TemplateButton => (b.type === "URL" ? { type: b.type, text: b.text, url: b.url ?? "" } : b.type === "PHONE_NUMBER" ? { type: b.type, text: b.text, phone: b.phone_number ?? "" } : { type: b.type, text: b.text }));
+  return {
+    ...(w.header !== undefined ? { headerType: w.header?.type ?? "NONE", headerText: w.header?.type === "TEXT" ? (w.header.text ?? null) : null } : {}),
+    ...(w.footer !== undefined ? { footer: w.footer || null } : {}),
+    ...(buttons !== undefined ? { buttons: buttons?.length ? buttons : Prisma.DbNull } : {}),
+    ...(w.bodyParamExamples !== undefined ? { paramExamples: w.bodyParamExamples && Object.keys(w.bodyParamExamples).length ? w.bodyParamExamples : Prisma.DbNull } : {}),
+  };
+}
 
 export type SyncResult = { linked: number; imported: number; missing: number; skipped: number };
 
 /**
  * Pulls every template from Wasi: matches by Wasi id, then by name + language + identical text (a local draft is
- * never overwritten); imports the tenant's other templates (inactive when Zeedra can't fill their variables);
+ * never overwritten); imports the tenant's other templates with header, footer, buttons and samples (inactive when
+ * their variables are numbered);
  * marks submitted ones Wasi no longer has as `missing`.
  */
 export async function syncTemplates(orgId: string): Promise<SyncResult | { error: string; status: number }> {
@@ -195,13 +268,20 @@ export async function syncTemplates(orgId: string): Promise<SyncResult | { error
           l.body.trim() === (w.body ?? "").trim(),
       );
     const status = normStatus(w.status);
-    const body = w.body?.trim() && w.body.length <= 1024 ? w.body : null;
+    const body = w.body?.trim() && w.body.length <= LIMITS.body ? w.body : null;
     const category = fromWasiCategory(w.category);
+    const content = remoteContent(w);
     if (local) {
       done.add(local.id);
+      // Another header type in WhatsApp: the stored file or link belongs to the old one.
+      const headerChanged = content.headerType !== undefined && content.headerType !== local.headerType;
       await db.messageTemplate.update({
         where: { id: local.id },
-        data: { wasiTemplateId: w.id, metaTemplateId: w.meta_template_id ?? local.metaTemplateId, wasiStatus: status, metaTemplateName: w.name, rejectionReason: status === "rejected" ? local.rejectionReason : null, ...(body ? { body } : {}), ...(category ? { category } : {}) },
+        data: {
+          wasiTemplateId: w.id, metaTemplateId: w.meta_template_id ?? local.metaTemplateId, wasiStatus: status, metaTemplateName: w.name, rejectionReason: status === "rejected" ? local.rejectionReason : null, ...(body ? { body } : {}), ...(category ? { category } : {}),
+          ...content,
+          ...(headerChanged ? { headerMediaData: null, headerMediaMime: null, headerMediaName: null, headerMediaUrl: null } : {}),
+        },
       });
       out.linked++;
       continue;
@@ -218,8 +298,9 @@ export async function syncTemplates(orgId: string): Promise<SyncResult | { error
       await db.messageTemplate.create({
         data: {
           organizationId: orgId, key, name: w.name.slice(0, 80), category, language: fromWasiLanguage(w.language), body, metaTemplateName: w.name, wasiTemplateId: w.id, metaTemplateId: w.meta_template_id ?? null, wasiStatus: status,
-          // Positional ({{1}}) or unknown variables: Zeedra can't fill them, so it isn't used until edited.
-          active: unknownTemplateVars(body).length === 0,
+          ...content,
+          // Positional ({{1}}) variables can't be named or filled, so it isn't used until edited. Named ones are fine (T1).
+          active: templateVariables(body).every((v) => VAR_NAME.test(v)),
         },
       });
       keys.add(key);

@@ -162,16 +162,18 @@ export async function wasiFetch(orgId: string, method: "GET" | "POST" | "PUT" | 
   } catch {
     throw new WasiKeyError("The stored WhatsApp key can't be read. Reconnect WhatsApp.");
   }
+  // FormData (a template's header file) goes as multipart: fetch sets its content type, and the upload gets longer.
+  const form = opts.body instanceof FormData;
   return fetch(`${base()}${path}`, {
     method,
-    headers: { authorization: `Bearer ${apiKey}`, ...(opts.body === undefined ? {} : { "content-type": "application/json" }) },
-    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    headers: { authorization: `Bearer ${apiKey}`, ...(opts.body === undefined || form ? {} : { "content-type": "application/json" }) },
+    body: opts.body === undefined ? undefined : form ? (opts.body as FormData) : JSON.stringify(opts.body),
     redirect: "error",
-    signal: opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? 15_000),
+    signal: opts.signal ?? AbortSignal.timeout(opts.timeoutMs ?? (form ? 60_000 : 15_000)),
   });
 }
 
-/** Calls Wasi's JSON API with the tenant's key. Throws like wasiFetch. */
+/** Calls Wasi's JSON API with the tenant's key (a FormData body is sent as multipart). Throws like wasiFetch. */
 export async function wasiRequest(orgId: string, method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) {
   const res = await wasiFetch(orgId, method, path, { body });
   const data: unknown = res.status === 204 ? null : await res.json().catch(() => null);

@@ -7,6 +7,14 @@ _(one entry per feature commit)_
 - Deferred work runs only for messages the delivery inserted (a P2002 on the wamid counts as not new): flows once per message.
 - `[wasi] timing` logs per-step durations for every delivery and for its after-work.
 
+## T1 template-builder (2026-12-22)
+- Template editor rebuilt like WhatsApp Manager: header (none/text/image/video/document; file ≤4 MB or public https link), body with any named variable + required sample (on Wasi), footer, up to 10 buttons (quick reply, link, call), live WhatsApp preview; key auto-filled from the name.
+- Wasi submit sends header, footer, buttons and samples (multipart for a header file, re-sent on every edit); body-only templates send the same request as before. Sync imports them; custom named variables are no longer inactive.
+- `GET /api/templates/[id]/header` serves the stored file; responses never carry its bytes (`hasHeaderFile`).
+- Rules live in `src/lib/template-rules.ts`, shared by the editor and the API. Meta-only rules (samples, variable at start/end) apply only to orgs on Wasi.
+- Templates with custom variables are refused by automations, flows and broadcasts (hidden from their pickers) until T3; `sendWhatsApp` refuses a missing custom value instead of sending "-".
+- Migration `20261222010000_template_builder` (9 columns, IF NOT EXISTS).
+
 ## L1 lead-pages (2026-12-22)
 - Wasi leads now store `page_id`/`form_id` in `MetaLead` (were dropped as `""`/null).
 - `leadPages(orgId)`: Pages that sent leads, grouped by Page + platform, newest first, max 20, up to 3 form names; blank Pages counted apart.

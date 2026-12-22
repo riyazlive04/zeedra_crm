@@ -1,6 +1,7 @@
 import "server-only";
 import { db } from "./db";
 import { renderTemplate, templateVariables } from "./text";
+import { customVariables } from "./template-vars";
 import { logActivity } from "./activity";
 import { WasiKeyError, statusFromHttp, wasiRequest } from "./wasi";
 import { templateBlockedReason } from "./wasi-templates";
@@ -120,6 +121,9 @@ export async function sendWhatsApp(opts: {
       where: { organizationId_key: { organizationId: opts.orgId, key: opts.templateKey } },
     });
     if (!t || !t.active) throw new Error(`Template "${opts.templateKey}" not found or inactive`);
+    // The user's own variables have no stand-in: sending "-" for an offer price would mislead (T1; T2 adds the values).
+    const unfilled = customVariables(t.body).find((v) => !String(opts.vars?.[v] ?? "").trim());
+    if (unfilled) throw new ApiError(400, `Template "${t.key}" needs a value for {{${unfilled}}}`);
     body = renderTemplate(t.body, opts.vars ?? {});
     const blocked = templateBlockedReason(t);
     if (blocked) throw new ApiError(400, blocked);

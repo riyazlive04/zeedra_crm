@@ -25,6 +25,12 @@ export function templateVariables(body: string): string[] {
   return Array.from(new Set(Array.from(body.matchAll(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g), (m) => m[1])));
 }
 
+/** A template's key made from its name: "Site Visit Reminder!" → "site_visit_reminder". At most 36 characters, leaving room for a `_N` suffix. */
+export function templateKeyFromName(name: string): string {
+  const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 36).replace(/^_+|_+$/g, "");
+  return key.length >= 2 ? key : "template";
+}
+
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 export const formatINR = (n: number | null | undefined) => (n == null || Number.isNaN(n) ? "-" : inr.format(n));
 

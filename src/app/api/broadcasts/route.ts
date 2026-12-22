@@ -6,7 +6,8 @@ import { ApiError } from "@/lib/errors";
 import { audienceWhere, parseGraph, runNurture } from "@/lib/nurture/engine";
 import { validateFlow } from "@/lib/nurture/types";
 import { audienceSchema } from "@/lib/nurture/schema";
-import { templateBlockedReason } from "@/lib/wasi-templates";
+import { CUSTOM_VARIABLES_BLOCKED, templateBlockedReason } from "@/lib/wasi-templates";
+import { customVariables } from "@/lib/template-vars";
 
 export const GET = route(null, async ({ session }) => {
   const list = await db.broadcast.findMany({ where: { organizationId: session.orgId }, orderBy: { createdAt: "desc" }, take: 100, omit: { queue: true } });
@@ -34,6 +35,7 @@ export const POST = route("automations:manage", async ({ req, session }) => {
     if (!t) throw new ApiError(400, "Template not found or inactive");
     const blocked = templateBlockedReason(t);
     if (blocked) throw new ApiError(400, blocked);
+    if (customVariables(t.body).length) throw new ApiError(400, CUSTOM_VARIABLES_BLOCKED);
   }
   if (input.flowId) {
     const flow = await db.flow.findFirst({ where: { organizationId: session.orgId, id: input.flowId } });

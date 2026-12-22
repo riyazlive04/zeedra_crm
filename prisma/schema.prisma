@@ -632,6 +632,16 @@ model MessageTemplate {
   language         String   @default("en")
   body             String // supports {{variables}}
   active           Boolean  @default(true)
+  // T1 template builder (build-docs/features/template-builder.md)
+  headerType       String   @default("NONE") // NONE | TEXT | IMAGE | VIDEO | DOCUMENT
+  headerText       String?
+  headerMediaData  Bytes? // ≤4 MB, sent to Wasi again on every edit; never returned by the API
+  headerMediaMime  String? // set exactly when headerMediaData is
+  headerMediaName  String?
+  headerMediaUrl   String? // public https link instead of a stored file
+  footer           String?
+  buttons          Json? // [{type: QUICK_REPLY|URL|PHONE_NUMBER, text, url?, phone?}]
+  paramExamples    Json? // {variable: sample}
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
