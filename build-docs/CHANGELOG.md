@@ -27,6 +27,7 @@ _(one entry per feature commit)_
 - Wasi webhook stores receipts, lead and message, records the event and answers 200; activity, notify, flows, triggers and the media try run in `after()`, each step logged on failure without stopping the others.
 - Deferred work runs only for messages the delivery inserted (a P2002 on the wamid counts as not new): flows once per message.
 - `[wasi] timing` logs per-step durations for every delivery and for its after-work.
+- Functions moved to Vercel region sin1 (next to Neon): real message answered in 310 ms, after-work 31 ms.
 
 ## T1 template-builder (2026-12-22)
 - Template editor rebuilt like WhatsApp Manager: header (none/text/image/video/document; file ≤4 MB or public https link), body with any named variable + required sample (on Wasi), footer, up to 10 buttons (quick reply, link, call), live WhatsApp preview; key auto-filled from the name.
