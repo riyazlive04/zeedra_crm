@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { whatsappView } from "@/lib/wa-connection";
 import { wasiConnectConfigured } from "@/lib/wasi";
+import { leadPages } from "@/lib/services/wasi-leads";
 import clsx from "clsx";
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -104,6 +105,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                 skipped: (
                   await db.metaLead.findMany({ where: { organizationId: org.id, leadId: null, error: { not: null } }, orderBy: { createdAt: "desc" }, take: 5, select: { createdAt: true, error: true } })
                 ).map((x) => ({ at: x.createdAt.toISOString(), error: x.error ?? "" })),
+                ...(await leadPages(org.id)),
               }}
               appUrl={appUrl}
               apiKey={org.apiKey}

@@ -955,6 +955,8 @@ export interface FacebookLeadsState {
   syncedAt: string | null;
   imported: number;
   skipped: { at: string; error: string }[];
+  pages: { pageId: string; platform: string | null; leads: number; lastAt: string; forms: string[] }[];
+  unknownPage: number; // submissions that didn't say which Page
 }
 
 const WASI_APP_URL = "https://wasi.sirahagents.com/app";
@@ -1166,7 +1168,7 @@ const LEAD_IMPORT_ERROR: Record<string, string> = {
   unavailable: "Wasi could not be reached. Try again in a few minutes.",
 };
 
-function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
+export function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
   const router = useRouter();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -1212,6 +1214,36 @@ function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
             <b>{leads.imported}</b> leads imported
           </span>
           <span>Last import: {leads.syncedAt ? <TimeAgo date={leads.syncedAt} /> : "never"}</span>
+        </div>
+        <div className="text-xs text-slate-700">
+          <b>Pages sending leads</b>
+          {leads.pages.length === 0 ? (
+            <p className="mt-1 text-slate-500">No Page has sent a lead yet. A Page you connect in Wasi appears here after its first submission.</p>
+          ) : (
+            <ul className="mt-1 divide-y divide-slate-100">
+              {leads.pages.map((p) => (
+                <li key={`${p.pageId}-${p.platform}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+                  <Badge tone={p.platform === "ig" ? "violet" : "blue"}>{p.platform === "ig" ? "Instagram" : "Facebook"}</Badge>
+                  {/^\d+$/.test(p.pageId) ? (
+                    <a href={`https://www.facebook.com/${p.pageId}`} target="_blank" rel="noopener noreferrer" className="font-medium text-sun-700 hover:underline">
+                      Page {p.pageId}
+                    </a>
+                  ) : (
+                    <span className="font-medium">Page {p.pageId}</span>
+                  )}
+                  {p.forms.length > 0 && <span className="text-slate-500">{p.forms.join(", ")}</span>}
+                  <span className="ml-auto text-slate-500">
+                    {p.leads} {p.leads === 1 ? "lead" : "leads"}, last <TimeAgo date={p.lastAt} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {leads.unknownPage > 0 && (
+            <p className="mt-1 text-slate-500">
+              {leads.unknownPage} earlier {leads.unknownPage === 1 ? "lead didn't" : "leads didn't"} say which Page {leads.unknownPage === 1 ? "it" : "they"} came from.
+            </p>
+          )}
         </div>
         {leads.skipped.length > 0 && (
           <div className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">

@@ -160,3 +160,8 @@
 - `tests/wasi-account-links.test.ts`, 16 tests mapped to AC1–AC5 of `features/wasi-account-links.md`: purpose + tenant key sent; url returned and opened unchanged (fragment kept); each Wasi error's message; 401/402 set `wasiStatus` and never answer 401; non-https url → 502; no log contains the link; blocked pop-up creates no link; card has no Wasi-app link.
 - All passed first run. Regression: full suite 405/405 passed (worktree on origin/main 24731fd). `tsc --noEmit` clean.
 - Not tested automatically: the real Wasi/Facebook page in a browser (needs a tenant key).
+
+### L1 Lead Pages (2026-12-22)
+- New `tests/lead-pages.test.ts` (8): `L1 AC1` ids stored as text / missing → `""`+null and still a lead; `L1 AC2` grouping (count, last time, 3 newest forms, FB/IG apart, skipped submissions counted, blank Pages counted apart), max 20, org isolation; `L1 AC3` card renders empty state, facebook.com link in new tab for digit ids, no link for non-digit ids, unknown-Page line (singular/plural).
+- Test setup: Vitest compiles JSX in classic mode, so the test sets `globalThis.React`.
+- Regression: wasi-leads 25, wasi-webhook 25, wasi-e2e 9, wasi-leads-cron 1, meta-leads 4; full suite 380/380 on this commit alone (445/445 with the uncommitted template work); `tsc --noEmit` clean. No failures in feature logic.

@@ -558,7 +558,7 @@ model Agreement {
 /// One Facebook / Instagram lead-form submission, recorded once per org so a lead that arrives by
 /// webhook and again by catch-up is never created twice. Rows from before W6 came from the CRM's own
 /// Lead Ads integration (leadgenId = Meta's leadgen id); since W6 they come through Wasi
-/// (leadgenId = "wasi:<Wasi lead id>", pageId = ""). `leadId` is null when the submission
+/// (leadgenId = "wasi:<Wasi lead id>", pageId = Wasi's page_id, or "" when not sent). `leadId` is null when the submission
 /// could not become a lead (e.g. no phone number); `error` says why.
 model MetaLead {
   id             String   @id @default(cuid())

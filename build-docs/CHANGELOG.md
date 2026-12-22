@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## L1 lead-pages (2026-12-22)
+- Wasi leads now store `page_id`/`form_id` in `MetaLead` (were dropped as `""`/null).
+- `leadPages(orgId)`: Pages that sent leads, grouped by Page + platform, newest first, max 20, up to 3 form names; blank Pages counted apart.
+- Settings → Integrations → Facebook & Instagram leads: "Pages sending leads" list (FB/IG, Page id linked to facebook.com when all digits, forms, count, last lead), empty state, and a line for leads with no Page.
+- Request to Wasi for a connected-Pages list: build-docs/wasi-request-pages-list-2026-12-22.md.
+
 ## F1 shadow-outlines (2026-12-07)
 - `shadowPolygons` returns exact swept pieces per prism (base, top, side quads) instead of a convex hull: L/U-shaped blockers no longer shade their own notch.
 - Map draws shadows in a `shadows` pane (opaque pieces, pane opacity 0.38): overlaps no longer darken.

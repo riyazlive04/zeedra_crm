@@ -41,6 +41,8 @@ const wasiLeadSchema = z.object({
   id: idText,
   source: text, // fb_lead_ads | ig_lead_ads
   leadgen_id: idText,
+  page_id: idText,
+  form_id: idText,
   form_name: text,
   ad_name: text,
   campaign_name: text,
@@ -77,7 +79,8 @@ export async function ingestWasiLead(orgId: string, l: WasiLead): Promise<Ingest
         data: {
           organizationId: orgId,
           leadgenId,
-          pageId: "", // Wasi doesn't say which Page
+          pageId: l.page_id ?? "", // "" when Wasi doesn't say which Page
+          formId: l.form_id,
           formName: l.form_name,
           adName: l.ad_name,
           campaignName: l.campaign_name,
@@ -151,6 +154,43 @@ async function toLead(orgId: string, claimId: string, l: WasiLead, m: MappedMeta
     meta: { metaLeadgenId: l.leadgen_id, wasiLeadId: l.id },
   });
   return created.duplicate ? "duplicate" : "created";
+}
+
+export interface LeadPage {
+  pageId: string;
+  platform: string | null; // fb | ig
+  leads: number;
+  lastAt: string;
+  forms: string[];
+}
+
+/** Pages that have sent lead-form submissions, newest first (Wasi has no list of connected Pages). */
+export async function leadPages(orgId: string): Promise<{ pages: LeadPage[]; unknownPage: number }> {
+  const groups = await db.metaLead.groupBy({
+    by: ["pageId", "platform"],
+    where: { organizationId: orgId, pageId: { not: "" } },
+    _count: { _all: true },
+    _max: { submittedAt: true },
+    orderBy: { _max: { submittedAt: "desc" } },
+    take: 20,
+  });
+  const forms = groups.length
+    ? await db.metaLead.findMany({
+        where: { organizationId: orgId, pageId: { in: groups.map((g) => g.pageId) }, formName: { not: null } },
+        distinct: ["pageId", "platform", "formName"],
+        orderBy: { submittedAt: "desc" },
+        select: { pageId: true, platform: true, formName: true },
+      })
+    : [];
+  const pages = groups.map((g) => ({
+    pageId: g.pageId,
+    platform: g.platform,
+    leads: g._count._all,
+    lastAt: (g._max.submittedAt ?? new Date(0)).toISOString(),
+    forms: forms.filter((f) => f.pageId === g.pageId && f.platform === g.platform).slice(0, 3).map((f) => f.formName!),
+  }));
+  const unknownPage = await db.metaLead.count({ where: { organizationId: orgId, pageId: "" } });
+  return { pages, unknownPage };
 }
 
 const leadsPage = z.object({ leads: z.array(z.unknown()), next_since: z.union([z.string().max(500), z.number()]).nullish() });

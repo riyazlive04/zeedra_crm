@@ -31,7 +31,7 @@ Facebook and Instagram lead-form submissions arrive through Wasi, which holds Me
 - AC3: After the switch, the CRM holds no Meta Page token and the old webhook route is gone.
 
 ## As built (2026-12-21)
-- Wasi's lead shape (developers page): `id`, `source` (`fb_lead_ads`|`ig_lead_ads`), `leadgen_id`, `form_name`, `ad_name`, `campaign_name`, `name`, `phone`, `email`, `answers` {key: value}, `contact_id`, `created_time`; `lead.received` sends it as `data.lead` (+ `waba_id`, `enqueued_at`). No Page or form id.
+- Wasi's lead shape (developers page): `id`, `source` (`fb_lead_ads`|`ig_lead_ads`), `leadgen_id`, `form_name`, `ad_name`, `campaign_name`, `name`, `phone`, `email`, `answers` {key: value}, `contact_id`, `created_time`; `lead.received` sends it as `data.lead` (+ `waba_id`, `enqueued_at`). Wasi's 2026-12-21 answers add `page_id`, `form_id`, `ad_id`, `adset_id`, `campaign_id`; `page_id`/`form_id` are stored since L1 ([lead-pages](lead-pages.md)).
 - `src/lib/services/wasi-leads.ts`:
   - `ingestWasiLead`: `answers` → `[{name, values}]` → `mapMetaFields`; Wasi's top-level name/phone/email win over the mapped answers. Claims a `MetaLead` row (unique per org + `leadgenId`) before `createLead`; a failure deletes the claim so the redelivery retries. No phone (or one `createLead` rejects) → row kept with `error`, no lead. `ig_lead_ads` → source `INSTAGRAM`, else `FACEBOOK` (as the old integration did).
   - De-dup: claimed as `leadgenId = "wasi:<Wasi id>"`, which every copy carries. Before claiming, both that key and Meta's `leadgen_id` are looked up, so neither a pre-W6 row nor a webhook/catch-up copy with or without `leadgen_id` makes a second row. `createLead` still matches by phone.
