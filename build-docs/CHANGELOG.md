@@ -2,6 +2,9 @@
 
 _(one entry per feature commit)_
 
+## M2 marketing-consent flow step (2026-12-23)
+- New flow action "Record marketing consent" (on / off): on → method `other`, note "Agreed in WhatsApp chat · flow <name>". Put it after a "Yes, send updates" reply.
+
 ## M1 marketing-consent (2026-12-23)
 - Lead page (WhatsApp tab): "Marketing messages" switch. On asks how consent was collected (Wasi's 4 methods) and an optional note; off is Zeedra-only. Every change goes on the timeline.
 - Template sends to an opted-in lead carry Wasi `optIn {method, note}`; a Marketing template to a switched-off lead is refused before Wasi. Utility and chat unaffected.

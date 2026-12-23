@@ -68,3 +68,4 @@
   - `src/lib/marketing-consent.ts` holds `setMarketingConsent`; a repeat with the same value and method is a no-op. Methods, labels and the schema are in `validators.ts`.
   - The lead switch uses `POST /api/leads/[id]/actions {action:"marketingConsent", consent}`. The switch shows on the WhatsApp tab.
   - The local block uses the template's Zeedra `category` (MARKETING), whether or not the template is approved.
+- **M2 (2026-12-23):** action `SET_MARKETING_CONSENT {value}`. Flow graphs are stored as JSON, so there is no API schema change. An unknown value fails only that step.
