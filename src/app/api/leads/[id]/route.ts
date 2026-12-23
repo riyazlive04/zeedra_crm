@@ -46,6 +46,8 @@ export const PATCH = route<P>("leads:edit", async ({ req, session, params }) => 
   }
   if (assignedToId !== undefined && can(session, "leads:assign")) data.assignedToId = assignedToId;
   await db.lead.update({ where: { id: lead.id }, data });
+  if (input.direction && input.direction !== lead.direction)
+    await logActivity({ orgId: session.orgId, leadId: lead.id, userId: session.userId, type: "SYSTEM", title: `Direction changed to ${input.direction === "OUTBOUND" ? "Outbound" : "Inbound"}` });
   if (Object.keys(input).some((k) => QUAL_FIELDS.has(k))) {
     await logActivity({ orgId: session.orgId, leadId: lead.id, userId: session.userId, type: "QUALIFICATION", title: "Qualification details updated" });
     await db.lead.update({ where: { id: lead.id }, data: { lastContactAt: new Date() } });

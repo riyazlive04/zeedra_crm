@@ -1,3 +1,33 @@
+# PLAN: Lead direction (Inbound / Outbound)
+
+Status: **approved** (2026-12-23). Channel partner = Inbound (owner decision).
+
+## Goal and scope
+The team marks each lead Inbound (they came to us) or Outbound (we went to them) while creating it. Flows and automations can then start on "New lead created" only for the right kind. Doc: features/lead-direction.md.
+
+**Out of scope:**
+- Switching a running flow when direction changes later.
+- Per-org custom source→direction mapping (later, if asked).
+
+## Project memory
+- Flows start on LEAD_CREATED with trigger conditions on lead fields (existing). Kept: direction is a plain lead field, so conditions need no engine change.
+- Outbound leads usually have no marketing consent (2026-12-23 consent decision). Kept: direction doesn't switch consent on.
+
+## Challenge (for the owner)
+Source mostly implies direction, so a stored field could disagree with it. Chosen: store it, default it from Source, and allow an override. The override is the reason the feature exists: a WhatsApp lead we messaged first, or an exhibition visitor who walked up to us.
+
+## Build order
+1. Schema + migration (with backfill) + validator + `defaultDirection`.
+2. createLead / bulk import / import column.
+3. Condition field (flows + automations).
+4. UI: create toggle, edit, badge, list filter.
+Tests for AC1–AC10, then the regression suites. One commit: `feat(lead-direction): ...`.
+
+## Decision
+- Default OUTBOUND sources: COLD_CALL, EXHIBITION. CHANNEL_PARTNER is Inbound (owner, 2026-12-23).
+
+---
+
 # PLAN: Marketing consent (opt-in) per lead
 
 Status: **approved** (2026-12-23). Off is Zeedra-only (owner decision). M1, M2, M3 built and pushed 2026-12-23.

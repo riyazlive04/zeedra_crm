@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SOURCES, SEGMENTS } from "./validators";
+import { DIRECTIONS, SOURCES, SEGMENTS } from "./validators";
 
 // Lead import: which lead field each file column goes to (build-docs/features/import-column-mapping.md).
 // Shared by the import dialog (guess + labels) and /api/leads/import (validation + row conversion).
@@ -15,6 +15,7 @@ export const IMPORT_FIELDS = {
   state: "State",
   pincode: "PIN code",
   source: "Source",
+  direction: "Direction (Inbound / Outbound)",
   campaign: "Campaign",
   segment: "Segment",
   monthlyBill: "Monthly bill",
@@ -35,7 +36,7 @@ const HEADER_GUESS: Record<string, ImportTarget> = {
   email: "email", "email address": "email", "e-mail": "email",
   city: "city", town: "city", address: "address", district: "district", state: "state",
   pincode: "pincode", "pin code": "pincode", pin: "pincode",
-  source: "source", campaign: "campaign", "campaign name": "campaign", campaign_name: "campaign",
+  source: "source", direction: "direction", "inbound/outbound": "direction", campaign: "campaign", "campaign name": "campaign", campaign_name: "campaign",
   segment: "segment", type: "segment",
   bill: "monthlyBill", "monthly bill": "monthlyBill", "eb bill": "monthlyBill", "electricity bill": "monthlyBill", monthlybill: "monthlyBill",
   units: "monthlyUnits", "monthly units": "monthlyUnits",
@@ -90,6 +91,7 @@ export function rowToLead(row: string[], headers: string[], mapping: (ImportTarg
     else if (t === "ownsProperty") rec[t] = truthy(v);
     else if (t === "source") rec[t] = upperIn(SOURCES, v);
     else if (t === "segment") rec[t] = upperIn(SEGMENTS, v);
+    else if (t === "direction") rec[t] = upperIn(DIRECTIONS, v); // blank or unknown → default from source
     else if (t === "monthlyBill" || t === "monthlyUnits") rec[t] = Number(v.replace(/[^\d.]/g, "")) || undefined;
     else rec[t] = v;
   });

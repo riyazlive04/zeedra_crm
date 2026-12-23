@@ -91,6 +91,7 @@ export function LeadWorkspace({ lead, settings, users, templates, activities, me
               {lead.basicQualified === false && <Badge tone="rose">✗ Not qualified</Badge>}
               <Badge tone="slate">{humanize(lead.segment)}</Badge>
               <Badge tone="slate">{humanize(lead.source)}</Badge>
+              <DirectionBadge leadId={lead.id} value={lead.direction} canEdit={perms.edit} onSaved={() => router.refresh()} />
             </div>
             <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900">{lead.name}</h1>
             <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-500">
@@ -268,6 +269,33 @@ function StageTrack({ stage }: { stage: string }) {
         </div>
       ))}
     </div>
+  );
+}
+
+/** Inbound / Outbound label; editors can switch it (logged on the timeline). */
+function DirectionBadge({ leadId, value, canEdit, onSaved }: { leadId: string; value: "INBOUND" | "OUTBOUND"; canEdit: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+  const label = value === "OUTBOUND" ? "Outbound" : "Inbound";
+  const tone = value === "OUTBOUND" ? "orange" : "sky";
+  if (!canEdit) return <Badge tone={tone}>{label}</Badge>;
+  const next = value === "OUTBOUND" ? "INBOUND" : "OUTBOUND";
+  async function flip() {
+    setSaving(true);
+    try {
+      await api(`/api/leads/${leadId}`, { method: "PATCH", body: { direction: next } });
+      toast.success(`Marked ${next === "OUTBOUND" ? "Outbound" : "Inbound"}`);
+      onSaved();
+    } catch (e) {
+      toast.error("Could not change direction", e instanceof Error ? e.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <button type="button" onClick={flip} disabled={saving} title={`Switch to ${next === "OUTBOUND" ? "Outbound" : "Inbound"}`} aria-label={`${label} lead. Switch to ${next === "OUTBOUND" ? "Outbound" : "Inbound"}`} className="disabled:opacity-50">
+      <Badge tone={tone}>{label} ⇄</Badge>
+    </button>
   );
 }
 

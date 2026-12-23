@@ -16,6 +16,11 @@ const optCoord = (max: number) =>
   z.preprocess((v) => (v === "" || v === undefined ? null : typeof v === "string" ? Number(v) : v), z.number().min(-max).max(max).nullable().optional());
 
 export const SOURCES = ["WEBSITE", "FACEBOOK", "INSTAGRAM", "GOOGLE_ADS", "WHATSAPP", "REFERRAL", "WALK_IN", "JUSTDIAL", "INDIAMART", "CHANNEL_PARTNER", "COLD_CALL", "EXHIBITION", "OTHER"] as const;
+export const DIRECTIONS = ["INBOUND", "OUTBOUND"] as const;
+export type Direction = (typeof DIRECTIONS)[number];
+const OUTBOUND_SOURCES: readonly string[] = ["COLD_CALL", "EXHIBITION"];
+/** Direction a lead gets when none is given: we went to cold-call and exhibition leads; everyone else came to us. */
+export const defaultDirection = (source?: string | null): Direction => (source && OUTBOUND_SOURCES.includes(source) ? "OUTBOUND" : "INBOUND");
 export const SEGMENTS = ["RESIDENTIAL", "HOUSING_SOCIETY", "COMMERCIAL", "INDUSTRIAL", "AGRICULTURE", "INSTITUTIONAL"] as const;
 export const STAGES = ["NEW", "CONTACTED", "QUALIFIED", "SITE_VISIT_SCHEDULED", "SITE_VISIT_DONE", "QUOTATION_SENT", "NEGOTIATION", "WON", "LOST", "DISQUALIFIED"] as const;
 export const ROOF_TYPES = ["RCC", "METAL_SHEET", "TILED", "ASBESTOS", "GROUND_MOUNT", "OTHER"] as const;
@@ -36,6 +41,7 @@ export const leadContactSchema = z.object({
   email: z.preprocess((v) => (v === "" ? null : v), z.string().trim().email().nullable().optional()),
   whatsappOptIn: z.boolean().optional(),
   source: z.enum(SOURCES).optional(),
+  direction: z.enum(DIRECTIONS).optional(),
   campaign: optStr,
   segment: z.enum(SEGMENTS).optional(),
   address: optStr,

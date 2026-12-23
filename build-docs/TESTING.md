@@ -229,3 +229,10 @@
 - `tests/wasi-leads.test.ts` +2 (`M3 AC6`): webhook form lead "Yes" → OPTED_IN, method `website_form`; "No" or no question → unknown.
 - `tests/marketing-consent-flow.test.ts` +1: consent is saved before LEAD_CREATED, so the flow's first Marketing template already carries `optIn`.
 - Regression: full suite 31 files / 553 pass. `tsc` clean, `next build` OK. No failures found.
+
+### lead-direction (2026-12-23)
+- `tests/lead-direction.test.ts`: 11/11 pass (AC1–AC10, plus the permission check).
+- Two first-run failures were test bugs, not feature bugs: import names must be at least 2 characters ("A" was rejected), and automation task titles get " · <lead name>" appended. Fixed in the test.
+- AC7 runs the migration's portable UPDATE on SQLite. The Postgres `CREATE TYPE` guard isn't exercised locally.
+- Regression: full suite 32 files / 564 tests pass. `tsc --noEmit` clean. `next lint` isn't configured in the repo (pre-existing).
+- Manual (UI): the create-form toggle following Source, and the badge switch. Not run in a browser this session.

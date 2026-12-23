@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## lead-direction (2026-12-23)
+- New `Lead.direction` (Inbound / Outbound). It's set on the New lead form and defaults from Source (cold call, exhibition → Outbound; everything else, channel partner included → Inbound).
+- Flow and automation condition "Direction". The value is saved before LEAD_CREATED fires.
+- Import column "Direction". A badge on the lead page; editors click it to switch, and the change is logged. An Outbound chip and a Direction filter on the leads list.
+- Migration backfills existing cold-call and exhibition leads to Outbound.
+
 ## M3 marketing-consent from lead forms (2026-12-23)
 - A Facebook or Instagram form question about consent, opt-in or WhatsApp updates/offers answered yes → the lead is OPTED_IN (method `website_form`, the question and answer as the note). This is saved before LEAD_CREATED, so the welcome flow's template already carries it. Also applied to a repeat enquiry.
 

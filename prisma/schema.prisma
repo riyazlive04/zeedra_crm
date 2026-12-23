@@ -157,6 +157,12 @@ enum LeadSource {
   OTHER
 }
 
+/// INBOUND = the customer came to us; OUTBOUND = we went to them. Defaults from source (defaultDirection).
+enum LeadDirection {
+  INBOUND
+  OUTBOUND
+}
+
 enum Segment {
   RESIDENTIAL
   HOUSING_SOCIETY
@@ -238,6 +244,7 @@ model Lead {
   marketingConsentNote   String?
   marketingConsentAt     DateTime?
   source         LeadSource @default(OTHER)
+  direction      LeadDirection @default(INBOUND)
   campaign       String?
   segment        Segment    @default(RESIDENTIAL)
   // Address & geo (site location is the reference point for GPS validation)

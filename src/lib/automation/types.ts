@@ -29,6 +29,7 @@ export const CONDITION_FIELDS = {
     label: "Source",
     options: ["WEBSITE", "FACEBOOK", "INSTAGRAM", "GOOGLE_ADS", "WHATSAPP", "REFERRAL", "WALK_IN", "JUSTDIAL", "INDIAMART", "CHANNEL_PARTNER", "COLD_CALL", "EXHIBITION", "OTHER"],
   },
+  direction: { label: "Direction", options: ["INBOUND", "OUTBOUND"] },
   monthlyBill: { label: "Monthly bill (₹)", options: null },
   score: { label: "Score", options: null },
   recommendedKw: { label: "Recommended kW", options: null },

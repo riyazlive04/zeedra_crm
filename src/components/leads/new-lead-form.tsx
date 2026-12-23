@@ -17,13 +17,14 @@ import { loanPlan } from "@/lib/solar/finance";
 import { basicQualification } from "@/lib/qualification";
 import type { OrgSettings } from "@/lib/settings";
 import { humanize } from "@/lib/text";
-import { ROOF_TYPES, SEGMENTS, SOURCES } from "@/lib/validators";
+import { DIRECTIONS, ROOF_TYPES, SEGMENTS, SOURCES, defaultDirection, type Direction } from "@/lib/validators";
 
 type Form = {
   name: string;
   phone: string;
   email: string;
   source: string;
+  direction: Direction;
   campaign: string;
   segment: SegmentKey;
   address: string;
@@ -48,11 +49,13 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
   const router = useRouter();
   const toast = useToast();
   const [f, setF] = useState<Form>({
-    name: "", phone: "", email: "", source: "WALK_IN", campaign: "", segment: "RESIDENTIAL", address: "", city: "", pincode: "",
+    name: "", phone: "", email: "", source: "WALK_IN", direction: "INBOUND", campaign: "", segment: "RESIDENTIAL", address: "", city: "", pincode: "",
     lat: null, lng: null, monthlyBill: null, monthlyUnits: null, discom: "", consumerNumber: "", sanctionedLoadKw: null, phase: null,
     ownsProperty: null, roofType: null, roofAreaSqft: null, shadowFree: null, assignedToId: "",
   });
   const [saving, setSaving] = useState(false);
+  // Direction follows Source until the user picks one by hand.
+  const [directionPicked, setDirectionPicked] = useState(false);
   const [geo, setGeo] = useState<{ lat: number; lng: number; label: string }[]>([]);
   const [geoLoading, setGeoLoading] = useState(false);
   const [swap, setSwap] = useState<SwapHintState | null>(null);
@@ -130,13 +133,28 @@ export function NewLeadForm({ settings, users, canAssign }: { settings: OrgSetti
               <input className="input" type="email" value={f.email} onChange={(e) => set("email", e.target.value)} />
             </Field>
             <Field label="Source">
-              <select className="input" value={f.source} onChange={(e) => set("source", e.target.value)}>
+              <select
+                className="input"
+                value={f.source}
+                onChange={(e) => setF((x) => ({ ...x, source: e.target.value, direction: directionPicked ? x.direction : defaultDirection(e.target.value) }))}
+              >
                 {SOURCES.map((s) => (
                   <option key={s} value={s}>
                     {humanize(s)}
                   </option>
                 ))}
               </select>
+            </Field>
+            <Field label="Direction">
+              <Segmented
+                value={f.direction}
+                onChange={(v) => {
+                  if (!v) return;
+                  setDirectionPicked(true);
+                  set("direction", v);
+                }}
+                options={DIRECTIONS.map((d) => ({ value: d, label: d === "INBOUND" ? "Inbound · they came to us" : "Outbound · we went to them" }))}
+              />
             </Field>
             <Field label="Segment" className="sm:col-span-2">
               <Segmented value={f.segment} onChange={(v) => set("segment", (v ?? "RESIDENTIAL") as SegmentKey)} options={SEGMENTS.map((s) => ({ value: s, label: humanize(s) }))} />

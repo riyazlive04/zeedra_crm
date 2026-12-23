@@ -101,6 +101,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Promis
                       <td className="px-3 py-3 font-mono text-xs text-slate-500">{l.code}</td>
                       <td className="px-3 py-3">
                         <Link href={`/leads/${l.id}`} className="font-medium text-teal-700 underline-offset-2 hover:underline">{l.name}</Link>
+                        {l.direction === "OUTBOUND" && <span className="ml-2 rounded border border-orange-200 bg-orange-50 px-1.5 py-0.5 text-[10px] font-medium text-orange-700">Outbound</span>}
                       </td>
                       <td className="px-3 py-3 text-slate-700">
                         <span className="inline-flex items-center gap-1.5"><Phone className="h-3.5 w-3.5 text-slate-400" />{displayPhone(l.phone)}</span>

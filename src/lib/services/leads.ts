@@ -12,7 +12,7 @@ import { setMarketingConsent } from "../marketing-consent";
 import { ApiError } from "../errors";
 import { can, isScopedRole } from "../rbac";
 import type { Session } from "../session";
-import { SEGMENTS, SOURCES, STAGES, type LeadCreateInput } from "../validators";
+import { DIRECTIONS, SEGMENTS, SOURCES, STAGES, defaultDirection, type LeadCreateInput } from "../validators";
 
 /** Prisma where-clause limiting which leads a user may see. */
 export function leadScope(session: Session): Prisma.LeadWhereInput {
@@ -39,6 +39,8 @@ export function leadListWhere(q: URLSearchParams, session: Session): Prisma.Lead
   if (temp && ["HOT", "WARM", "COLD"].includes(temp)) where.temperature = temp as "HOT";
   const source = q.get("source");
   if (source && (SOURCES as readonly string[]).includes(source)) where.source = source as "WEBSITE";
+  const direction = q.get("direction");
+  if (direction && (DIRECTIONS as readonly string[]).includes(direction)) where.direction = direction as "INBOUND";
   const segment = q.get("segment");
   if (segment && (SEGMENTS as readonly string[]).includes(segment)) where.segment = segment as "RESIDENTIAL";
   const assigned = q.get("assignedToId");
@@ -271,6 +273,7 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
       organizationId: orgId,
       code: await nextLeadCode(orgId),
       phone,
+      direction: input.direction ?? defaultDirection(input.source),
       altPhone: input.altPhone ? normalizePhone(input.altPhone) : null,
       state: input.state ?? s.state,
       assignedToId,
@@ -344,6 +347,7 @@ export async function importLeads(orgId: string, rows: ImportRow[], actorId: str
       organizationId: orgId,
       code: codes[i],
       phone: r.phone,
+      direction: r.input.direction ?? defaultDirection(r.input.source),
       altPhone: r.input.altPhone ? normalizePhone(r.input.altPhone) : null,
       state: r.input.state ?? s.state,
       assignedToId: pick(),

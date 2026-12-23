@@ -6,7 +6,7 @@ import { Search, X, Upload, Download } from "lucide-react";
 import { Button } from "../ui";
 import { STAGE_LABEL } from "../badges";
 import { humanize } from "@/lib/text";
-import { SOURCES, SEGMENTS, STAGES } from "@/lib/validators";
+import { DIRECTIONS, SOURCES, SEGMENTS, STAGES } from "@/lib/validators";
 import { api } from "@/lib/client";
 import { ImportModal } from "./import-modal";
 
@@ -37,7 +37,7 @@ export function LeadFilters({ users, canImport, canExport }: { users: { id: stri
     </select>
   );
 
-  const active = ["stage", "temperature", "source", "segment", "assignedToId", "open", "followUpDue", "q"].some((k) => params.get(k));
+  const active = ["stage", "temperature", "source", "direction", "segment", "assignedToId", "open", "followUpDue", "q"].some((k) => params.get(k));
 
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
@@ -54,6 +54,7 @@ export function LeadFilters({ users, canImport, canExport }: { users: { id: stri
       {select("temperature", "Temperature", [["HOT", "🔥 Hot"], ["WARM", "☀️ Warm"], ["COLD", "❄️ Cold"]])}
       {select("stage", "Stage", STAGES.map((s) => [s, STAGE_LABEL[s]]))}
       {select("source", "Source", SOURCES.map((s) => [s, humanize(s)]))}
+      {select("direction", "Direction", DIRECTIONS.map((d) => [d, humanize(d)]))}
       {select("segment", "Segment", SEGMENTS.map((s) => [s, humanize(s)]))}
       {users.length > 0 && select("assignedToId", "Owner", [["none", "Unassigned"], ...users.map((u) => [u.id, u.name] as [string, string])])}
       {select("sort", "Sort: newest", [["score", "Highest score"], ["followup", "Follow-up due"], ["bill", "Biggest bill"]])}

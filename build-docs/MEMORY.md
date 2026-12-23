@@ -49,6 +49,8 @@
 - 2026-12-23: Production template sends failed with Wasi `consent_required`: Marketing templates need a recorded opt-in per contact (a lead form or a "hi" doesn't count), unless the business confirms Wasi Settings → Marketing consent (no API). Owner approved M1–M3 (features/marketing-consent.md). **Owner decision: switching marketing off is Zeedra-only**, because a Wasi API opt-out can't be undone by the team (only the customer's START). Consent travels in `optIn` on each send, so there's no sync job. `whatsappOptIn` stays "has not replied STOP".
 - Open, for Wasi: is `optIn.method` required on a send; does a START reply set `opted_in` at Wasi. M1 always sends `method`.
 
+- 2026-12-23: lead-direction (owner approved). Direction is **stored** (not derived from Source) so it can be overridden, for example a WhatsApp lead we messaged first. Default OUTBOUND = COLD_CALL, EXHIBITION; CHANNEL_PARTNER is Inbound (owner decision). Changing direction later doesn't switch running flows.
+
 ## Constraints and conventions
 - Typed coordinates go through `src/lib/coords.ts` only. Plain numbers need a decimal point (else they're an address, e.g. "12, 45"); letters must be on both values or neither. Swap hints only for plain numbers (letters/links fix the order) and use India's bounding box.
 - TOF reference plane = tilt |latitude|, facing the equator (not a searched optimum); TSRF = TOF × solar access. Shade-free 9–3 is checked on the 12 simulated mid-month days. Horizon profile = worst module per 15° azimuth bin.
