@@ -218,3 +218,8 @@
 - Failure found: 2 tests failed with a unique-constraint error. Cause was the test's fake Wasi reply (same `meta_message_id` on every send; `providerId` is unique), not the feature. Fixed the stub to give each send its own id.
 - Regression: full suite 29 files / 536 pass. `tsc --noEmit` clean.
 - Manual after deploy (owner): lead page → WhatsApp tab → "Marketing messages" switch on/off.
+
+### M2 marketing consent flow step (2026-12-23)
+- New `tests/marketing-consent-flow.test.ts` (3): `M2 AC5` on → OPTED_IN (method other, note names the flow) and the next Marketing template carries `optIn`; off → OPTED_OUT, the template is refused before Wasi and the run fails; an unknown value fails only that step.
+- Regression: full suite 30 files; 1 failure in `whatsapp-send.test.ts` W7 AC4 (pacing: 783 ms against a ≥ 790 ms bound) while the machine was busy. M2 doesn't touch send pacing; the file passed 36/36 on two reruns. Flaky timing bound, not a regression; left as is. `tsc --noEmit` clean.
+- Manual after deploy (owner): flow editor → Action → "Record marketing consent".

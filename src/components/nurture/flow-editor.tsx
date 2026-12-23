@@ -599,6 +599,7 @@ function ActionEditor({ action, onChange }: { action: FlowAction; onChange: (a: 
       SET_FOLLOW_UP: { type: "SET_FOLLOW_UP", inHours: 24 },
       SET_TEMPERATURE: { type: "SET_TEMPERATURE", value: "HOT" },
       SET_STAGE: { type: "SET_STAGE", value: "CONTACTED" },
+      SET_MARKETING_CONSENT: { type: "SET_MARKETING_CONSENT", value: "OPTED_IN" },
     };
     onChange(defaults[type]);
   };
@@ -618,6 +619,15 @@ function ActionEditor({ action, onChange }: { action: FlowAction; onChange: (a: 
       )}
       {action.type === "SET_FOLLOW_UP" && <label className="block">In (hours)<input type="number" min={1} value={action.inHours} onChange={(e) => onChange({ ...action, inHours: Number(e.target.value) })} className={`${inputCls} mt-1`} /></label>}
       {action.type === "SET_TEMPERATURE" && <label className="block">Temperature<select value={action.value} onChange={(e) => onChange({ ...action, value: e.target.value as "HOT" })} className={`${inputCls} mt-1`}><option>HOT</option><option>WARM</option><option>COLD</option></select></label>}
+      {action.type === "SET_MARKETING_CONSENT" && (
+        <label className="block">Marketing messages
+          <select value={action.value} onChange={(e) => onChange({ ...action, value: e.target.value as "OPTED_IN" })} className={`${inputCls} mt-1`}>
+            <option value="OPTED_IN">Switch on (the customer agreed)</option>
+            <option value="OPTED_OUT">Switch off (the customer declined)</option>
+          </select>
+          <span className="mt-1 block text-xs text-slate-500">Put this after the reply where the customer agrees, e.g. a &quot;Yes, send updates&quot; button.</span>
+        </label>
+      )}
       {action.type === "SET_STAGE" && (
         <label className="block">Stage<select value={action.value} onChange={(e) => onChange({ ...action, value: e.target.value })} className={`${inputCls} mt-1`}>{CONDITION_FIELDS.stage.options.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ").toLowerCase()}</option>)}</select></label>
       )}

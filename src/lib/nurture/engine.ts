@@ -126,6 +126,13 @@ async function runFlowAction(action: FlowAction, lead: Lead, flowName: string) {
     case "SET_STAGE":
       await db.lead.update({ where: { id: lead.id }, data: { stage: action.value as Lead["stage"] } });
       return;
+    case "SET_MARKETING_CONSENT":
+      if (action.value !== "OPTED_IN" && action.value !== "OPTED_OUT") throw new Error("Unknown consent value");
+      await setMarketingConsent(lead.organizationId, lead.id, action.value, {
+        method: "other",
+        note: action.value === "OPTED_IN" ? `Agreed in WhatsApp chat · flow ${flowName}` : `Declined in WhatsApp chat · flow ${flowName}`,
+      });
+      return;
   }
 }
 

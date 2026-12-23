@@ -10,7 +10,9 @@ export type FlowAction =
   | { type: "NOTIFY_MANAGERS"; title: string }
   | { type: "SET_FOLLOW_UP"; inHours: number }
   | { type: "SET_TEMPERATURE"; value: "HOT" | "WARM" | "COLD" }
-  | { type: "SET_STAGE"; value: string };
+  | { type: "SET_STAGE"; value: string }
+  /** M2: record the customer's marketing consent, e.g. after a "Yes, send updates" tap. Off is Zeedra-only. */
+  | { type: "SET_MARKETING_CONSENT"; value: "OPTED_IN" | "OPTED_OUT" };
 
 export type FlowNodeData =
   | { kind: "trigger"; trigger: FlowTriggerKind; keywords: string[]; conditions: Condition[] }
@@ -62,7 +64,7 @@ export const NODE_META: Record<NodeKind, { label: string; color: string; hint: s
   wait: { label: "Wait", color: "#64748b", hint: "Pause before the next step" },
   waitReply: { label: "Wait for reply", color: "#7c3aed", hint: "Branch on the customer's answer" },
   condition: { label: "Condition", color: "#d97706", hint: "Yes / No branch on lead fields" },
-  action: { label: "Action", color: "#2563eb", hint: "Task, notification, follow-up, temperature or stage" },
+  action: { label: "Action", color: "#2563eb", hint: "Task, notification, follow-up, temperature, stage or consent" },
   end: { label: "End", color: "#94a3b8", hint: "Finish the flow" },
 };
 
@@ -85,6 +87,7 @@ export const ACTION_TYPE_LABELS: Record<FlowAction["type"], string> = {
   SET_FOLLOW_UP: "Set next follow-up",
   SET_TEMPERATURE: "Set temperature",
   SET_STAGE: "Move pipeline stage",
+  SET_MARKETING_CONSENT: "Record marketing consent",
 };
 
 /** Output handles a node exposes, in display order. */
