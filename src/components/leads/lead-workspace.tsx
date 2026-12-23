@@ -25,7 +25,7 @@ import { sizeSystem, type SegmentKey } from "@/lib/solar/sizing";
 import { loanOptions } from "@/lib/solar/finance";
 import type { OrgSettings } from "@/lib/settings";
 import { displayPhone, formatINR, humanize } from "@/lib/text";
-import { LOAN_STATUSES, OBJECTIONS, PAYMENT_MODES, ROOF_TYPES, SEGMENTS, STAGES, TIMELINES } from "@/lib/validators";
+import { CONSENT_METHODS, CONSENT_METHOD_LABELS, CONSENT_NOTE_MAX, LOAN_STATUSES, OBJECTIONS, PAYMENT_MODES, ROOF_TYPES, SEGMENTS, STAGES, TIMELINES, type ConsentMethod } from "@/lib/validators";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Lead = Record<string, any> & {
@@ -178,6 +178,7 @@ export function LeadWorkspace({ lead, settings, users, templates, activities, me
           {tab === "whatsapp" && (
             <Card className="p-4">
               {!lead.whatsappOptIn && <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Customer has opted out of WhatsApp automation. Manual messages only.</p>}
+              <MarketingConsentBar lead={lead} canEdit={perms.edit} onSaved={() => router.refresh()} />
               <WhatsAppThread leadId={lead.id} initial={messages} templates={templates} canSend={perms.whatsapp} height={520} />
             </Card>
           )}
@@ -927,5 +928,73 @@ function StageModal({ lead, mode, onClose }: { lead: Lead; mode: null | "WON" | 
         )}
       </div>
     </Modal>
+  );
+}
+
+/** M1: marketing consent switch. On asks how consent was collected; off is Zeedra-only (Wasi isn't told). */
+function MarketingConsentBar({ lead, canEdit, onSaved }: { lead: Lead; canEdit: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const [mode, setMode] = useState<"on" | "off" | null>(null);
+  const [method, setMethod] = useState<ConsentMethod>("website_form");
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const on = lead.marketingConsent === "OPTED_IN";
+  const off = lead.marketingConsent === "OPTED_OUT";
+  const status = on
+    ? `On · ${CONSENT_METHOD_LABELS[lead.marketingConsentMethod as ConsentMethod] ?? "recorded"}`
+    : off ? "Off" : "Not recorded";
+
+  async function save() {
+    setSaving(true);
+    try {
+      const consent = mode === "on" ? { value: "OPTED_IN", method, note: note || null } : { value: "OPTED_OUT", note: note || null };
+      await api(`/api/leads/${lead.id}/actions`, { body: { action: "marketingConsent", consent } });
+      toast.success(mode === "on" ? "Marketing messages switched on" : "Marketing messages switched off");
+      setMode(null);
+      setNote("");
+      onSaved();
+    } catch (e) {
+      toast.error("Could not save", e instanceof Error ? e.message : undefined);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
+      <div>
+        <span className="font-medium">Marketing messages:</span>{" "}
+        <span className={clsx(on ? "text-emerald-700" : off ? "text-rose-700" : "text-slate-500")}>{status}</span>
+        {lead.marketingConsentNote && <span className="ml-1 text-xs text-slate-500">({lead.marketingConsentNote})</span>}
+        {!on && !off && <p className="text-xs text-slate-500">WhatsApp may refuse Marketing templates until the customer&apos;s opt-in is recorded.</p>}
+      </div>
+      {canEdit && (
+        <Button size="sm" onClick={() => setMode(on ? "off" : "on")}>{on ? "Switch off" : "Switch on"}</Button>
+      )}
+      <Modal
+        open={mode !== null}
+        onClose={() => setMode(null)}
+        title={mode === "on" ? "Switch on marketing messages" : "Switch off marketing messages"}
+        footer={<><Button onClick={() => setMode(null)}>Cancel</Button><Button variant="primary" onClick={save} loading={saving}>{mode === "on" ? "Switch on" : "Switch off"}</Button></>}
+      >
+        <div className="space-y-4">
+          {mode === "on" ? (
+            <>
+              <p className="text-sm text-slate-600">Only switch this on if the customer agreed to receive updates or offers from you on WhatsApp.</p>
+              <Field label="How did they agree?">
+                <select className="input" value={method} onChange={(e) => setMethod(e.target.value as ConsentMethod)}>
+                  {CONSENT_METHODS.map((m) => <option key={m} value={m}>{CONSENT_METHOD_LABELS[m]}</option>)}
+                </select>
+              </Field>
+            </>
+          ) : (
+            <p className="text-sm text-slate-600">Zeedra stops sending Marketing templates to this lead. Utility templates and normal chat still go out. You can switch it back on any time.</p>
+          )}
+          <Field label="Note (optional)">
+            <input className="input" maxLength={CONSENT_NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} placeholder={mode === "on" ? "e.g. Ticked the box on the Facebook form" : "e.g. Asked us not to send offers"} />
+          </Field>
+        </div>
+      </Modal>
+    </div>
   );
 }

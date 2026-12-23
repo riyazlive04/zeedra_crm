@@ -231,6 +231,12 @@ model Lead {
   altPhone       String?
   email          String?
   whatsappOptIn  Boolean    @default(true)
+  /// M1: marketing consent. OPTED_IN | OPTED_OUT | null (unknown). Separate from whatsappOptIn (= has not replied STOP).
+  marketingConsent       String?
+  /// Wasi optIn.method: website_form | in_store | existing_customer_agreement | other
+  marketingConsentMethod String?
+  marketingConsentNote   String?
+  marketingConsentAt     DateTime?
   source         LeadSource @default(OTHER)
   campaign       String?
   segment        Segment    @default(RESIDENTIAL)

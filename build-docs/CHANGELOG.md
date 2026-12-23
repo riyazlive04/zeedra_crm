@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## M1 marketing-consent (2026-12-23)
+- Lead page (WhatsApp tab): "Marketing messages" switch. On asks how consent was collected (Wasi's 4 methods) and an optional note; off is Zeedra-only. Every change goes on the timeline.
+- Template sends to an opted-in lead carry Wasi `optIn {method, note}`; a Marketing template to a switched-off lead is refused before Wasi. Utility and chat unaffected.
+- Wasi `consent_required` / `contact_opted_out` get clear text; the latter switches the lead off. STOP switches off, START switches on.
+- Lead columns `marketingConsent*` (migration `20261223020000_marketing_consent`).
+
 ## fix template-sync-fields (2026-12-22)
 - Per Wasi: template edits no longer send `null` for a removed header, footer or buttons (Wasi answers 400); leaving them out removes them. The "WhatsApp kept…" warning is gone.
 - Sync reads Wasi's real fields `header_type`, `header_content`, `footer_text`; a `null` header, footer or `buttons` clears it in Zeedra.

@@ -2,6 +2,7 @@ import "server-only";
 import type { Lead, Prisma } from "@prisma/client";
 import { db } from "../db";
 import { sendWhatsApp } from "../whatsapp";
+import { setMarketingConsent } from "../marketing-consent";
 import { logActivity, notify } from "../activity";
 import { leadTemplateVars } from "../automation/engine";
 import { templateBlockedReason } from "../wasi-templates";
@@ -241,12 +242,14 @@ export async function handleInboundForFlows(orgId: string, leadId: string, text:
     if (!lead.whatsappOptIn) return true; // already unsubscribed: don't repeat the confirmation
     await db.lead.update({ where: { id: leadId }, data: { whatsappOptIn: false } });
     await db.flowRun.updateMany({ where: { leadId, status: { in: ["ACTIVE", "WAITING_REPLY"] } }, data: { status: "STOPPED", stopReason: "Opted out", nextRunAt: null } });
+    await setMarketingConsent(orgId, leadId, "OPTED_OUT", { note: "Replied STOP" });
     await sendWhatsApp({ orgId, phone: lead.phone, body: "You've been unsubscribed from our WhatsApp updates. Reply START anytime to subscribe again.", leadId, automated: true });
     await logActivity({ orgId, leadId, type: "WHATSAPP", title: "Customer opted out of WhatsApp (STOP)" });
     return true;
   }
   if (isOptIn(text) && !lead.whatsappOptIn) {
     await db.lead.update({ where: { id: leadId }, data: { whatsappOptIn: true } });
+    await setMarketingConsent(orgId, leadId, "OPTED_IN", { method: "other", note: "Replied START on WhatsApp" });
     await sendWhatsApp({ orgId, phone: lead.phone, body: "Welcome back! You're subscribed to our WhatsApp updates again. ☀️", leadId, automated: true });
     await logActivity({ orgId, leadId, type: "WHATSAPP", title: "Customer opted back in to WhatsApp (START)" });
     return true;

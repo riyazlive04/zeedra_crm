@@ -81,3 +81,18 @@ export const leadCreateSchema = leadContactSchema.merge(basicQualSchema).merge(s
 export const leadUpdateSchema = leadCreateSchema.partial();
 
 export type LeadCreateInput = z.infer<typeof leadCreateSchema>;
+
+// ─── M1: marketing consent (Wasi optIn.method values) ─────────────────
+export const CONSENT_METHODS = ["website_form", "in_store", "existing_customer_agreement", "other"] as const;
+export type ConsentMethod = (typeof CONSENT_METHODS)[number];
+export const CONSENT_METHOD_LABELS: Record<ConsentMethod, string> = {
+  website_form: "Website or lead form",
+  in_store: "In person / at our office",
+  existing_customer_agreement: "Existing customer agreement",
+  other: "Other (e.g. agreed in WhatsApp chat)",
+};
+export const CONSENT_NOTE_MAX = 200;
+export const marketingConsentSchema = z.discriminatedUnion("value", [
+  z.object({ value: z.literal("OPTED_IN"), method: z.enum(CONSENT_METHODS), note: z.string().trim().max(CONSENT_NOTE_MAX).nullish() }),
+  z.object({ value: z.literal("OPTED_OUT"), note: z.string().trim().max(CONSENT_NOTE_MAX).nullish() }),
+]);

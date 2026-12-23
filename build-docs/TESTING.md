@@ -212,3 +212,9 @@
 - Replaced the clear/warning tests (they encoded the wrong `null` contract): removal edit PUTs only body + samples with no `null`; kept parts are re-sent; sync reads `header_type`/`header_content`/`footer_text`; a row with all parts `null` clears them locally.
 - Failures found: (1) `buttons: null` from Wasi kept the old buttons (read as "not said"): code fixed, `null` now clears. (2) "T3 AC2 flow step" failed when the suite ran after 21:00 IST: the flow's default quiet hours held the send. Test was time-dependent; its flow now has no quiet hours.
 - Full suite 525/525; `tsc` clean; `next build` passes.
+
+### M1 marketing consent (2026-12-23)
+- New `tests/marketing-consent.test.ts` (11): `M1 AC1` on → stored, timeline, payload `optIn {method, note}`; repeat no-op; other org untouched. `M1 AC2` off → Marketing refused before Wasi; Utility + text still send with no consent call; off → on works. `M1 AC3` unknown → payload unchanged. `M1 AC4` `consent_required` text; `contact_opted_out` → lead off. `M1 AC7` STOP/START. Input validation.
+- Failure found: 2 tests failed with a unique-constraint error. Cause was the test's fake Wasi reply (same `meta_message_id` on every send; `providerId` is unique), not the feature. Fixed the stub to give each send its own id.
+- Regression: full suite 29 files / 536 pass. `tsc --noEmit` clean.
+- Manual after deploy (owner): lead page → WhatsApp tab → "Marketing messages" switch on/off.

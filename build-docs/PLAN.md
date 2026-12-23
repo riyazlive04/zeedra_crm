@@ -1,3 +1,37 @@
+# PLAN: Marketing consent (opt-in) per lead
+
+Status: **approved** (2026-12-23). Off is Zeedra-only (owner decision).
+
+## Goal and scope
+Production sends of Marketing templates fail with Wasi `consent_required`, because Zeedra never records or passes on consent. The team records consent per lead, switching it on or off. Flows record it from a chat tap, and form leads that ticked consent get it automatically. Zeedra sends it to Wasi with each template.
+
+**Out of scope:**
+- Wasi's business-wide Settings → Marketing consent (there's no API; the owner sets it in Wasi).
+- Bulk consent by CSV import (later, if needed).
+- Sending an irreversible opt-out to Wasi from a team switch.
+
+## Project memory
+- Zeedra holds no Meta token; everything goes through Wasi (2026-12-21). Kept: consent travels in Wasi's `optIn` field on the send.
+- `whatsappOptIn` = "has not replied STOP" (existing). Kept as is; marketing consent is a separate field.
+- Only approved templates go out as templates (W5). Kept.
+
+## Features (priority order)
+| # | Feature | Doc |
+|---|---------|-----|
+| M1 | Consent on the lead, the lead-page switch, the send path (`optIn`, local block when off, Wasi error mapping), STOP/START | [marketing-consent](features/marketing-consent.md) |
+| M2 | Flow action "Record marketing consent" | same doc |
+| M3 | Consent from a form's consent question | same doc |
+
+## Build order
+- M1 → M2 → M3. M2 and M3 call M1's `setMarketingConsent`.
+- **Each feature:** implement → tests → regression → docs → commit and push.
+
+## Decisions needed
+1. **Switching off is Zeedra-only** (recommended): Zeedra stops Marketing templates to the lead; Wasi is not told, because a Wasi opt-out can't be undone by the team.
+2. **Ask Wasi:** whether `optIn.method` is required on a send, and whether START sets `opted_in` at Wasi. M1 assumes `method` is always sent.
+
+---
+
 # PLAN: WhatsApp template builder (like WhatsApp Manager)
 
 Status: **approved** (2026-12-22), including both behaviour changes below. T1 built and pushed 2026-12-22 (editor browser check by the owner after deploy). T2 built and pushed 2026-12-22 (values form browser check by the owner after deploy). T3 built and pushed 2026-12-22 (forms browser check by the owner after deploy).

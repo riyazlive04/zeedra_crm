@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { route, parseBody } from "@/lib/api";
 import { db } from "@/lib/db";
-import { STAGES } from "@/lib/validators";
+import { STAGES, marketingConsentSchema } from "@/lib/validators";
+import { setMarketingConsent } from "@/lib/marketing-consent";
 import { changeStage, getLeadForSession } from "@/lib/services/leads";
 import { createProjectForLead } from "@/lib/services/projects";
 import { ApiError } from "@/lib/errors";
@@ -10,7 +11,7 @@ import { can } from "@/lib/rbac";
 
 /**
  * Lead actions in one endpoint: stage changes, assignment, notes/call logs and site pinning.
- * Body: { action: "stage" | "assign" | "note" | "pinSite", ... }
+ * Body: { action: "stage" | "assign" | "note" | "pinSite" | "marketingConsent", ... }
  */
 const schema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("stage"), stage: z.enum(STAGES), lostReason: z.string().max(500).nullable().optional(), dealValue: z.number().positive().nullable().optional() }),
@@ -23,6 +24,8 @@ const schema = z.discriminatedUnion("action", [
     nextFollowUpAt: z.coerce.date().nullable().optional(),
   }),
   z.object({ action: z.literal("pinSite"), lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) }),
+  // M1: switch marketing messages on (with how consent was collected) or off (Zeedra-only).
+  z.object({ action: z.literal("marketingConsent"), consent: marketingConsentSchema }),
 ]);
 
 export const POST = route<{ id: string }>("leads:edit", async ({ req, session, params }) => {
@@ -64,6 +67,11 @@ export const POST = route<{ id: string }>("leads:edit", async ({ req, session, p
       if (reached && lead.stage === "NEW")
         await logActivity({ orgId: session.orgId, leadId: lead.id, userId: session.userId, type: "STAGE_CHANGE", title: "Stage New → Contacted" });
       return a;
+    }
+    case "marketingConsent": {
+      const c = body.consent;
+      await setMarketingConsent(session.orgId, lead.id, c.value, { method: c.value === "OPTED_IN" ? c.method : undefined, note: c.note, actorId: session.userId });
+      return db.lead.findUniqueOrThrow({ where: { id: lead.id }, select: { marketingConsent: true, marketingConsentMethod: true, marketingConsentNote: true, marketingConsentAt: true } });
     }
     case "pinSite": {
       if (!can(session, "quotations:review")) throw new ApiError(403, "Only managers can confirm the site location");

@@ -6,6 +6,7 @@ import { logActivity } from "./activity";
 import { WasiKeyError, statusFromHttp, wasiRequest } from "./wasi";
 import { templateBlockedReason } from "./wasi-templates";
 import { ApiError } from "./errors";
+import { setMarketingConsent } from "./marketing-consent";
 
 export interface SendResult {
   id: string;
@@ -24,6 +25,9 @@ const PAYMENT = "Your WhatsApp plan needs payment. Pay it in your WhatsApp servi
 const WINDOW_CLOSED = "Outside the 24-hour window. Please use an approved Meta template for this message.";
 const BUSY = "WhatsApp is busy. Try again shortly.";
 const UNREACHABLE = "The WhatsApp service could not be reached.";
+const CONSENT_REQUIRED = "No marketing opt-in is recorded for this lead. Switch on Marketing messages on the lead (WhatsApp tab), or confirm consent collection in Wasi Settings → Marketing consent.";
+const OPTED_OUT_AT_WA = "This customer opted out of marketing messages at WhatsApp. Only they can undo it, by replying START.";
+export const MARKETING_OFF = "Marketing messages are switched off for this lead.";
 const MAX_RETRY_WAIT_MS = 10_000;
 
 // Wasi allows 300 requests/min per tenant key (answers §2.2): at most 5 sends a second per organisation,
@@ -53,6 +57,8 @@ interface Outcome {
   wasiMessageId?: string;
   error?: string;
   orgFlag?: OrgFlag;
+  /** Wasi contact_opted_out: the lead is switched off in Zeedra too. */
+  optedOut?: boolean;
 }
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
@@ -85,6 +91,8 @@ async function sendViaWasi(orgId: string, payload: object): Promise<Outcome> {
     const flag = statusFromHttp(r.status) ?? (r.status === 409 && code === "whatsapp_not_connected" ? "reconnect_needed" : null);
     if (flag) return { status: "FAILED", error: flag === "payment_needed" ? PAYMENT : RECONNECT, orgFlag: flag };
     if (code === "session_window_closed") return { status: "FAILED", error: WINDOW_CLOSED };
+    if (code === "consent_required") return { status: "FAILED", error: CONSENT_REQUIRED };
+    if (code === "contact_opted_out") return { status: "FAILED", error: OPTED_OUT_AT_WA, optedOut: true };
     return { status: "FAILED", error: str(data.error?.message)?.slice(0, 500) ?? `WhatsApp send failed (HTTP ${r.status}).` };
   }
 }
@@ -117,6 +125,7 @@ export async function sendWhatsApp(opts: {
   let body = opts.body ?? "";
   let metaTemplate: { name: string; params: Record<string, string> } | null = null;
   let templateParts: { header: string | null; footer: string | null; buttons: string[] } | null = null;
+  let optIn: { method: string; note?: string } | null = null;
   if (opts.templateKey) {
     const t = await db.messageTemplate.findUnique({
       where: { organizationId_key: { organizationId: opts.orgId, key: opts.templateKey } },
@@ -125,6 +134,13 @@ export async function sendWhatsApp(opts: {
     // Paused or disabled first: no value would make it sendable.
     const blocked = templateBlockedReason(t);
     if (blocked) throw new ApiError(400, blocked);
+    // M1: switched off in Zeedra → no Marketing template (Utility and chat still go). Switched on → Wasi records it with the send.
+    const consent = opts.leadId
+      ? await db.lead.findFirst({ where: { id: opts.leadId, organizationId: opts.orgId }, select: { marketingConsent: true, marketingConsentMethod: true, marketingConsentNote: true } })
+      : null;
+    if (consent?.marketingConsent === "OPTED_OUT" && t.category === "MARKETING") throw new ApiError(400, MARKETING_OFF);
+    if (consent?.marketingConsent === "OPTED_IN" && consent.marketingConsentMethod)
+      optIn = { method: consent.marketingConsentMethod, ...(consent.marketingConsentNote ? { note: consent.marketingConsentNote } : {}) };
     // T2: every variable needs a real value; a "-" stand-in would mislead the customer.
     const missing = missingTemplateValues(t.body, opts.vars ?? {});
     if (missing.length) throw new ApiError(400, `Template "${t.key}" needs a value for ${missing.map((v) => `{{${v}}}`).join(", ")}`);
@@ -166,7 +182,7 @@ export async function sendWhatsApp(opts: {
   let r: Outcome;
   if (org.wasiStatus === "connected") {
     const payload = metaTemplate
-      ? { to: opts.phone, type: "template", template: metaTemplate.name, params: metaTemplate.params }
+      ? { to: opts.phone, type: "template", template: metaTemplate.name, params: metaTemplate.params, ...(optIn ? { optIn } : {}) }
       : buttons.length
         ? { to: opts.phone, type: "interactive", body: body.slice(0, 1024), // Cut by characters, not UTF-16 units (no split emoji); Meta refuses duplicate titles.
           buttons: [...new Set(buttons.map((t) => Array.from(t).slice(0, 20).join("")))].map((title, i) => ({ id: `b${i}`, title })) }
@@ -182,6 +198,7 @@ export async function sendWhatsApp(opts: {
   const { status, error } = r;
 
   await db.whatsAppMessage.update({ where: { id: msg.id }, data: { status, providerId: r.providerId, wasiMessageId: r.wasiMessageId, error } });
+  if (r.optedOut && opts.leadId) await setMarketingConsent(opts.orgId, opts.leadId, "OPTED_OUT", { note: "Opted out at WhatsApp" });
   if (opts.leadId) {
     await db.lead.update({ where: { id: opts.leadId }, data: { lastContactAt: new Date() } });
     await logActivity({
