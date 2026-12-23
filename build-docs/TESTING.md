@@ -243,3 +243,9 @@
 - Regression: full suite 33 files / 590 pass; `tsc` clean; `next build` passes.
 - Found, not caused by M4: Settings → Integrations overflows 7 px at 390 px wide (long URL in a `<code>`, Google Calendar card). Not fixed.
 - Not tested: the real Wasi API. Owner to confirm, check and withdraw on a test tenant.
+
+### flow-send-failures (2026-12-23)
+- New `tests/flow-send-failures.test.ts` (22), named by AC1–AC12.
+- Browser (Playwright, local app, fake Wasi): step and reason shown for 3 failed leads; retry with the cause not fixed says "Still not sent"; retry one, then Retry all → exactly 3 messages; ✕ 3 → 2 → gone.
+- Regression: 34 files / 612 tests; `tsc` clean; `next build` passes. W7 AC4 (pacing) missed its bound once (150 ms against < 150) with four suites running in parallel; 36/36 on its own. Known timing-sensitive test, code untouched.
+- Not tested: real late receipts from Wasi, and the real scheduler.

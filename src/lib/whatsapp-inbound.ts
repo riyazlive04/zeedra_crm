@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { createLead } from "./services/leads";
 import { fireTrigger } from "./automation/engine";
-import { handleInboundForFlows } from "./nurture/engine";
+import { failRunForMessage, handleInboundForFlows } from "./nurture/engine";
 import { logActivity, notify } from "./activity";
 
 /** W8: a file attached to an inbound message; downloaded later by lib/wasi-media. */
@@ -52,6 +52,9 @@ export async function storeWaChange(orgId: string, v: WaValue, mark: (step: stri
     // Receipts can arrive out of order — never downgrade READ to DELIVERED.
     if ((STATUS_RANK[status] ?? 0) > (STATUS_RANK[msg.status] ?? 0)) Object.assign(data, { status, error: s.errors?.[0]?.title ?? msg.error });
     if (Object.keys(data).length) await db.whatsAppMessage.update({ where: { id: msg.id }, data });
+    // The receipt is stored; a problem here must not make Wasi send it again.
+    if (data.status === "FAILED" && msg.flowId)
+      await failRunForMessage(msg, data.error).catch((e) => console.error("[flow] could not stop a run after a failed receipt", msg.id, e instanceof Error ? e.message : e));
   }
   if (v.statuses?.length) mark("statuses");
 

@@ -14,6 +14,11 @@ import {
 } from "./types";
 
 const MAX_STEPS_PER_TICK = 25;
+const MAX_BUSY_RETRIES = 3;
+const BUSY_RETRY_MS = 5 * 60_000;
+/** A retried run is due again after this, so a crash can't strand it and the scheduler can't run it at the same time. */
+const RETRY_LEASE_MS = 10 * 60_000;
+export const RETRY_BATCH = 200;
 
 type FlowRow = { id: string; organizationId: string; name: string; graph: Prisma.JsonValue; settings: Prisma.JsonValue };
 
@@ -43,6 +48,8 @@ export async function startFlow(flow: FlowRow, leadId: string, opts: { interacti
     select: { id: true },
   });
   if (existing) return null;
+  // Starting again replaces an earlier failed run: retrying both would message the lead twice.
+  await db.flowRun.updateMany({ where: { flowId: flow.id, leadId, status: "FAILED" }, data: { status: "STOPPED", stopReason: "Entered the flow again", currentNodeId: null } });
   const run = await db.flowRun.create({
     data: { organizationId: flow.organizationId, flowId: flow.id, leadId, currentNodeId: start.id, status: "ACTIVE", nextRunAt: new Date() },
   });
@@ -76,6 +83,18 @@ async function notifyOwner(lead: Lead, title: string, body: string, href: string
   if (lead.assignedToId) return void (await notify(lead.organizationId, lead.assignedToId, title, body, href));
   const managers = await db.user.findMany({ where: { organizationId: lead.organizationId, active: true, role: { in: ["OWNER", "ADMIN", "SALES_MANAGER"] } }, select: { id: true } });
   await Promise.all(managers.map((m) => notify(lead.organizationId, m.id, title, body, href)));
+}
+
+/**
+ * Tells the team a flow stopped on a message that wasn't sent. A customer who just wrote is waiting for that answer, so
+ * the salesperson always hears; otherwise managers get one notice per flow per day (a broken template can stop hundreds).
+ */
+async function notifySendFailed(flow: { id: string; name: string }, lead: Lead, reason: string, interactive?: boolean) {
+  if (interactive) return notifyOwner(lead, `⚠️ ${lead.name} wrote, but the flow's answer wasn't sent`, `${flow.name}: ${reason}`, `/whatsapp?lead=${lead.id}`);
+  const title = "⚠️ A WhatsApp flow couldn't send a message";
+  const href = `/nurture/flows/${flow.id}`;
+  if (await db.notification.count({ where: { organizationId: lead.organizationId, title, href, createdAt: { gte: new Date(Date.now() - 24 * 3_600_000) } } })) return;
+  await notifyOwner({ ...lead, assignedToId: null }, title, `${flow.name}, ${lead.name}: ${reason} Open the flow's Runs to retry.`, href);
 }
 
 /**
@@ -177,9 +196,16 @@ export async function advanceRun(runId: string, opts: { interactive?: boolean; n
           const at = nextSendTime(now, settings.quietStart, settings.quietEnd);
           if (at > now) return void (await db.flowRun.update({ where: { id: run.id }, data: { currentNodeId: node.id, nextRunAt: at, status: "ACTIVE" } }));
         }
+        // The run stays on this step, so a retry sends exactly this message and goes on from here.
+        const fail = async (reason: string) => {
+          await logStep(run.id, run.flowId, node.id, `failed: ${reason}`);
+          await db.flowRun.update({ where: { id: run.id }, data: { status: "FAILED", stopReason: reason, nextRunAt: null, currentNodeId: node.id } });
+          await notifySendFailed(run.flow, lead, reason, opts.interactive);
+        };
+        let r: Awaited<ReturnType<typeof sendWhatsApp>>;
         try {
           const vars = { ...(await leadTemplateVars(lead)), ...(d.templateKey ? ownValues(d.params) : {}) }; // T3: the step's fixed values
-          const r = await sendWhatsApp({
+          r = await sendWhatsApp({
             orgId: run.organizationId,
             phone: lead.phone,
             templateKey: d.templateKey || undefined,
@@ -191,11 +217,19 @@ export async function advanceRun(runId: string, opts: { interactive?: boolean; n
             flowId: run.flowId,
             flowNodeId: node.id,
           });
-          await go("next", r.status === "FAILED" ? `failed: ${r.error ?? "send failed"}` : "sent");
         } catch (e) {
-          await logStep(run.id, run.flowId, node.id, `failed: ${e instanceof Error ? e.message : String(e)}`);
-          return void (await finish("FAILED", e instanceof Error ? e.message : "Send failed"));
+          return fail(e instanceof Error ? e.message : "Send failed");
         }
+        if (r.busy) {
+          const last = await db.flowStep.findMany({ where: { runId: run.id, nodeId: node.id }, orderBy: { createdAt: "desc" }, take: MAX_BUSY_RETRIES, select: { outcome: true } });
+          if (last.length < MAX_BUSY_RETRIES || last.some((s) => s.outcome !== "busy")) {
+            await logStep(run.id, run.flowId, node.id, "busy");
+            return void (await db.flowRun.update({ where: { id: run.id }, data: { currentNodeId: node.id, status: "ACTIVE", nextRunAt: new Date(now.getTime() + BUSY_RETRY_MS) } }));
+          }
+        }
+        // Never retried automatically: after a timeout the message may have gone out.
+        if (r.status === "FAILED") return fail(r.error ?? "Send failed");
+        await go("next", "sent");
         break;
       }
       case "wait": {
@@ -224,6 +258,51 @@ export async function advanceRun(runId: string, opts: { interactive?: boolean; n
   }
   // Safety valve: yield and continue on the next cron tick.
   await db.flowRun.update({ where: { id: run.id }, data: { nextRunAt: new Date(now.getTime() + 60_000) } });
+}
+
+/**
+ * Claims failed runs of a flow for a retry from the step that failed (all of them, or `runIds`), at most RETRY_BATCH.
+ * Each is claimed on its own, so two people retrying at once never send twice. The caller then runs `advanceRun` on each.
+ */
+export async function claimFailedRuns(orgId: string, flowId: string, runIds?: string[]): Promise<string[]> {
+  const failed = await db.flowRun.findMany({
+    where: { organizationId: orgId, flowId, status: "FAILED", currentNodeId: { not: null }, ...(runIds ? { id: { in: runIds } } : {}) },
+    orderBy: { updatedAt: "asc" },
+    take: RETRY_BATCH,
+    select: { id: true, leadId: true, currentNodeId: true },
+  });
+  const busy = new Set((await db.flowRun.findMany({ where: { flowId, leadId: { in: failed.map((r) => r.leadId) }, status: { in: ["ACTIVE", "WAITING_REPLY"] } }, select: { leadId: true } })).map((r) => r.leadId));
+  const claimed: string[] = [];
+  for (const r of failed) {
+    if (busy.has(r.leadId)) continue;
+    const { count } = await db.flowRun.updateMany({ where: { id: r.id, status: "FAILED" }, data: { status: "ACTIVE", stopReason: null, nextRunAt: new Date(Date.now() + RETRY_LEASE_MS) } });
+    if (!count) continue;
+    busy.add(r.leadId);
+    // The step is about to be tried again: count the lead there once.
+    await db.flowStep.updateMany({ where: { runId: r.id, nodeId: r.currentNodeId!, outcome: { startsWith: "failed" } }, data: { outcome: "retried" } });
+    claimed.push(r.id);
+  }
+  return claimed;
+}
+
+/**
+ * WhatsApp accepted a flow's message and reported later that it failed. The run goes back to that step as failed, unless
+ * the flow has sent something newer, the lead has written since, or a wait after the message has already ended.
+ */
+export async function failRunForMessage(msg: { flowId: string | null; flowNodeId: string | null; leadId: string | null; createdAt: Date }, error: string | null | undefined) {
+  if (!msg.flowId || !msg.flowNodeId || !msg.leadId) return;
+  const run = await db.flowRun.findFirst({ where: { flowId: msg.flowId, leadId: msg.leadId, startedAt: { lte: msg.createdAt } }, orderBy: { startedAt: "desc" }, include: { flow: true, lead: true } });
+  if (!run || !["ACTIVE", "WAITING_REPLY", "COMPLETED"].includes(run.status)) return;
+  const newer = await db.whatsAppMessage.count({ where: { leadId: msg.leadId, createdAt: { gt: msg.createdAt }, OR: [{ direction: "IN" }, { flowId: msg.flowId }] } });
+  if (newer) return;
+  const steps = await db.flowStep.findMany({ where: { runId: run.id, createdAt: { gte: msg.createdAt } }, orderBy: { createdAt: "asc" } });
+  const waiting = steps.find((s) => s.outcome?.startsWith("waiting"));
+  if (waiting && steps.some((s) => s.createdAt > waiting.createdAt)) return;
+  const reason = error || "WhatsApp couldn't deliver this message.";
+  const { count } = await db.flowRun.updateMany({ where: { id: run.id, status: run.status, currentNodeId: run.currentNodeId }, data: { status: "FAILED", stopReason: reason, nextRunAt: null, currentNodeId: msg.flowNodeId } });
+  if (!count) return;
+  await db.flowStep.updateMany({ where: { runId: run.id, nodeId: msg.flowNodeId, outcome: "sent", createdAt: { gte: msg.createdAt } }, data: { outcome: `failed: ${reason}`.slice(0, 200) } });
+  await notifySendFailed(run.flow, run.lead, reason);
 }
 
 function renderLocal(body: string, vars: Record<string, unknown>) {

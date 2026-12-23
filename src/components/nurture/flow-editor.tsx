@@ -32,7 +32,7 @@ type Template = { key: string; name: string; body: string; active: boolean; wasi
 type RuleRef = { id: string; name: string; trigger: string };
 type FlowRef = { id: string; name: string; trigger: string; keywords: string[] };
 type NodeStats = Record<string, { entered: number; outcomes: Record<string, number>; sent: number; delivered: number; read: number; failed: number }>;
-type Stats = { nodes: NodeStats; totals: Record<string, number>; runs: { id: string; status: string; currentNodeId: string | null; nextRunAt: string | null; stopReason: string | null; startedAt: string; lead: { id: string; name: string; code: string } }[] };
+type Stats = { nodes: NodeStats; retryable: number; totals: Record<string, number>; runs: { id: string; status: string; currentNodeId: string | null; nextRunAt: string | null; stopReason: string | null; startedAt: string; lead: { id: string; name: string; code: string } }[] };
 
 const ICONS: Record<NodeKind, typeof MessageCircle> = { trigger: Play, message: MessageCircle, wait: Clock, waitReply: Reply, condition: GitBranch, action: Zap, end: Flag };
 const SAMPLE_VARS: Record<string, string> = {
@@ -109,7 +109,7 @@ function FlowNodeCard({ id, data, selected }: NodeProps<Node<FlowNodeData>>) {
       )}
       {st && data.kind === "message" && (
         <div className="flex gap-2 border-t border-slate-100 px-3 py-1 text-[10px] text-slate-500">
-          <span title="Sent">✓ {st.sent}</span><span title="Delivered">✓✓ {st.delivered}</span><span className="text-sky-600" title="Read">👁 {st.read}</span>{st.failed > 0 && <span className="text-red-600">✕ {st.failed}</span>}
+          <span title="Sent">✓ {st.sent}</span><span title="Delivered">✓✓ {st.delivered}</span><span className="text-sky-600" title="Read">👁 {st.read}</span>{st.failed > 0 && <span className="text-red-600" title="Leads stopped here because the message failed">✕ {st.failed}</span>}
         </div>
       )}
       {outs.length > 0 && (
@@ -404,7 +404,7 @@ function Editor({ init, canEdit, connected: waConnected, rules, otherFlows }: Ed
             {panel === "settings" ? (
               <SettingsPanel settings={settings} canEdit={canEdit} onChange={(s) => { setSettings(s); mark(); }} onClose={() => setPanel(null)} />
             ) : panel === "runs" ? (
-              <RunsPanel stats={stats} nodes={nodes} onClose={() => setPanel(null)} onRefresh={loadStats} />
+              <RunsPanel flowId={init.id} canEdit={canEdit} stats={stats} nodes={nodes} onClose={() => setPanel(null)} onRefresh={loadStats} />
             ) : panel === "test" ? (
               <EnrollPanel flowId={init.id} dirty={dirty} active={active} onClose={() => setPanel(null)} onDone={loadStats} />
             ) : panel === "checks" ? (
@@ -754,8 +754,28 @@ function ChecksPanel(p: {
 const STATUS_STYLE: Record<string, string> = { ACTIVE: "bg-sky-100 text-sky-700", WAITING_REPLY: "bg-violet-100 text-violet-700", COMPLETED: "bg-green-100 text-green-700", STOPPED: "bg-amber-100 text-amber-700", FAILED: "bg-red-100 text-red-700" };
 const STATUS_LABEL: Record<string, string> = { ACTIVE: "in flow", WAITING_REPLY: "waiting for reply", COMPLETED: "completed", STOPPED: "stopped", FAILED: "failed" };
 
-function RunsPanel({ stats, nodes, onClose, onRefresh }: { stats: Stats | null; nodes: Node<FlowNodeData>[]; onClose: () => void; onRefresh: () => void }) {
+function RunsPanel({ flowId, canEdit, stats, nodes, onClose, onRefresh }: { flowId: string; canEdit: boolean; stats: Stats | null; nodes: Node<FlowNodeData>[]; onClose: () => void; onRefresh: () => void }) {
   const t = stats?.totals ?? {};
+  const toast = useToast();
+  const [retrying, setRetrying] = useState<string | null>(null); // a run id, or "all"
+  const n = stats?.retryable ?? 0;
+  async function retry(runId?: string) {
+    if (!runId && !confirm(`Send the failed message again to ${n === 1 ? "1 lead" : `${n} leads`}? Fix the cause first.`)) return;
+    setRetrying(runId ?? "all");
+    try {
+      const r = await api<{ retried: number; run?: Stats["runs"][number] }>(`/api/flows/${flowId}/retry`, { body: runId ? { runIds: [runId] } : {} });
+      if (!r.run) toast.success(`Retrying ${r.retried} ${r.retried === 1 ? "lead" : "leads"}`, r.retried < n ? "Leads that weren't included stay in this list." : "Refresh in a minute to see the result.");
+      else if (r.run.status === "FAILED") toast.error("Still not sent", r.run.stopReason ?? undefined);
+      else if (r.run.status === "STOPPED") toast.error("Not sent: the lead left the flow", r.run.stopReason ?? undefined);
+      else if (nodes.find((x) => x.id === r.run!.currentNodeId)?.data.kind === "message" && r.run.nextRunAt) toast.success("Will be sent later", `Due ${new Date(r.run.nextRunAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })} (quiet hours, or WhatsApp is busy).`);
+      else toast.success("Message sent");
+    } catch (e) {
+      toast.error("Could not retry", (e as Error).message);
+    } finally {
+      setRetrying(null);
+      onRefresh();
+    }
+  }
   return (
     <div>
       <PanelHead title="Leads in this flow" onClose={onClose} />
@@ -764,10 +784,17 @@ function RunsPanel({ stats, nodes, onClose, onRefresh }: { stats: Stats | null; 
           <div key={l} className="rounded-lg bg-slate-50 p-2"><div className="text-slate-500">{l}</div><div className="text-lg font-bold text-slate-800">{v}</div></div>
         ))}
       </div>
-      <div className="flex justify-end px-4"><button onClick={onRefresh} className="text-xs text-teal-700 hover:underline">Refresh</button></div>
+      <div className="flex items-center justify-end gap-4 px-4">
+        {canEdit && n > 0 && (
+          <button onClick={() => retry()} disabled={retrying !== null} className="mr-auto rounded-md border border-red-200 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-60">
+            {retrying === "all" ? "Retrying…" : `Retry all failed (${n})`}
+          </button>
+        )}
+        <button onClick={onRefresh} className="text-xs text-teal-700 hover:underline">Refresh</button></div>
       <ul className="divide-y divide-slate-100 px-2 pb-4 text-sm">
         {stats?.runs.map((r) => {
           const at = nodes.find((n) => n.id === r.currentNodeId);
+          const failedAt = r.status === "FAILED" && at;
           return (
             <li key={r.id} className="px-2 py-2">
               <div className="flex items-center gap-2">
@@ -775,9 +802,19 @@ function RunsPanel({ stats, nodes, onClose, onRefresh }: { stats: Stats | null; 
                 <span className={clsx("ml-auto rounded-full px-1.5 py-0.5 text-[10px] font-semibold", STATUS_STYLE[r.status])}>{STATUS_LABEL[r.status] ?? r.status.toLowerCase()}</span>
               </div>
               <div className="text-xs text-slate-500">
-                {at ? `At: ${NODE_META[at.data.kind].label}` : r.stopReason ?? ""}
+                {at ? `${failedAt ? "Failed at" : "At"}: ${NODE_META[at.data.kind].label}` : r.stopReason ?? ""}
                 {r.nextRunAt && (r.status === "ACTIVE" || r.status === "WAITING_REPLY") ? ` · next ${new Date(r.nextRunAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}` : ""}
               </div>
+              {failedAt && (
+                <div className="mt-1 flex items-start justify-between gap-2 rounded-md bg-red-50 px-2 py-1.5 text-xs text-red-800">
+                  <span className="min-w-0 break-words">{r.stopReason ?? "The message wasn't sent."}</span>
+                  {canEdit && (
+                    <button onClick={() => retry(r.id)} disabled={retrying !== null} aria-label={`Retry ${r.lead.name}`} className="shrink-0 font-semibold underline disabled:opacity-60">
+                      {retrying === r.id ? "Retrying…" : "Retry"}
+                    </button>
+                  )}
+                </div>
+              )}
             </li>
           );
         })}

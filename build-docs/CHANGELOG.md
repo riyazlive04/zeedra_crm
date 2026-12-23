@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## flow-send-failures (2026-12-23)
+- A flow stops on a message that wasn't sent (refused, unreachable, or reported failed later) instead of moving on. WhatsApp busy: 3 automatic retries, 5 min apart.
+- Runs panel: failed leads first, with step and reason, Retry and Retry all failed (`POST /api/flows/[id]/retry`). ✕ on a step = leads stopped there now.
+- Notices: one per flow per day to managers; every time to the salesperson when a customer just wrote.
+- Daily Vercel run moved from 08:00 to 09:30 IST (08:00 fell in quiet hours, so delayed messages were never sent). The GitHub Scheduler now fails when its secrets are missing.
+
 ## M4 marketing-consent-org (2026-12-23)
 - Settings → Integrations → WhatsApp: "Marketing consent" row (Confirmed / Not confirmed, live from Wasi) with Enable (Wasi's statement, unticked box) and Withdraw. Owner or admin only; blocked in "View as". Audited; nothing stored, no migration.
 - The `consent_required` error now points to this page.

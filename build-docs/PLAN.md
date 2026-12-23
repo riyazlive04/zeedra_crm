@@ -1,3 +1,14 @@
+# PLAN: Flow send failures (stop, show why, retry)
+
+Status: **approved** (owner, 2026-12-23). Built and tested; release pending. Doc: features/flow-send-failures.md.
+
+- **Goal:** a flow never continues past a message that wasn't sent; the team sees why and can retry.
+- **Out of scope:** a "not sent" branch; changing runs already waiting.
+- **Respects:** never resend a message Wasi may have accepted (so no automatic retry on a timeout); receipts stay fast (Wasi waits 10 s).
+- **Build order:** scheduler time → stop and store the reason → busy retry → retry API → late receipts → screen → notices → tests → regression.
+
+---
+
 # PLAN: Business-level marketing consent (M4)
 
 Status: **approved** (owner, 2026-12-23). Built and tested; release pending. Doc: features/marketing-consent-org.md.

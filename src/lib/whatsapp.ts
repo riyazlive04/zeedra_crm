@@ -12,6 +12,8 @@ export interface SendResult {
   id: string;
   status: string;
   error?: string;
+  /** WhatsApp was busy (429) and did not accept the message: the only failure that is safe to send again automatically. */
+  busy?: true;
   /** Click-to-chat link: a manual fallback when the message wasn't (or couldn't be) sent through Wasi. */
   waLink: string;
 }
@@ -57,6 +59,7 @@ interface Outcome {
   wasiMessageId?: string;
   error?: string;
   orgFlag?: OrgFlag;
+  busy?: true;
   /** Wasi contact_opted_out: the lead is switched off in Zeedra too. */
   optedOut?: boolean;
 }
@@ -85,7 +88,7 @@ async function sendViaWasi(orgId: string, payload: object): Promise<Outcome> {
         await new Promise((res) => setTimeout(res, wait));
         continue;
       }
-      return { status: "FAILED", error: BUSY };
+      return { status: "FAILED", error: BUSY, busy: true };
     }
     const code = str(data.error?.code);
     const flag = statusFromHttp(r.status) ?? (r.status === 409 && code === "whatsapp_not_connected" ? "reconnect_needed" : null);
@@ -210,5 +213,5 @@ export async function sendWhatsApp(opts: {
       body: error ? `${storedBody}\n\nError: ${error}` : storedBody,
     });
   }
-  return { id: msg.id, status, error, waLink: waLink(opts.phone, storedBody) };
+  return { id: msg.id, status, error, busy: r.busy, waLink: waLink(opts.phone, storedBody) };
 }
