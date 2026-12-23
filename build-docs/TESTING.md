@@ -249,3 +249,8 @@
 - Browser (Playwright, local app, fake Wasi): step and reason shown for 3 failed leads; retry with the cause not fixed says "Still not sent"; retry one, then Retry all → exactly 3 messages; ✕ 3 → 2 → gone.
 - Regression: 34 files / 612 tests; `tsc` clean; `next build` passes. W7 AC4 (pacing) missed its bound once (150 ms against < 150) with four suites running in parallel; 36/36 on its own. Known timing-sensitive test, code untouched.
 - Not tested: real late receipts from Wasi, and the real scheduler.
+
+### fix scheduled-rules (2026-12-23)
+- New `tests/scheduled-rules.test.ts` (6): 24 h + 2 h reminders, 5-day + 2-day quotation expiry, event triggers still run every rule, 3-day + 7-day no-contact, other automated messages still count as contact, a due lead behind 500 others. 4 of the 6 fail on the old code.
+- Full suite 618 tests (35 files) in three parallel parts with their own databases: 617 passed, 1 timed out (wasi-webhook-fast-ack AC1, 5 s limit). That part rerun alone: 192/192. The test takes about 4.8 s with and without this fix, so it can time out on a busy machine; not changed. `tsc` clean; `next build` passes.
+- Not tested: real WhatsApp sends and the real scheduler.

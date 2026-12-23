@@ -69,6 +69,8 @@ export interface FireContext {
   refKey?: string;
   extra?: Record<string, unknown>;
   vars?: Record<string, string | number | null | undefined>;
+  /** Scheduled triggers: run only this rule. Each has its own delay, so the others with the same trigger may not be due yet. */
+  ruleId?: string;
   /** A WhatsApp flow already answered this event (e.g. a keyword bot replied to the inbound message). */
   flowHandled?: boolean;
 }
@@ -80,7 +82,7 @@ export interface FireContext {
 export async function fireTrigger(trigger: Trigger, ctx: FireContext): Promise<number> {
   // WhatsApp nurture flows listen to the same events.
   await startFlowsForTrigger(trigger, ctx).catch((e) => console.error("[flows] start failed", e));
-  const rules = await db.automationRule.findMany({ where: { organizationId: ctx.orgId, trigger, active: true } });
+  const rules = await db.automationRule.findMany({ where: { organizationId: ctx.orgId, trigger, active: true, id: ctx.ruleId } });
   if (!rules.length) return 0;
 
   const lead = ctx.leadId
@@ -117,7 +119,7 @@ export async function fireTrigger(trigger: Trigger, ctx: FireContext): Promise<n
           notes.push("WhatsApp message skipped because a WhatsApp flow is already talking to this lead");
           continue;
         }
-        await runAction(action, ctx, lead, rule.name);
+        await runAction(action, ctx, lead, rule.name, trigger);
       } catch (e) {
         errors.push(`${action.type}: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -141,7 +143,7 @@ export async function fireTrigger(trigger: Trigger, ctx: FireContext): Promise<n
   return ran;
 }
 
-async function runAction(action: Action, ctx: FireContext, lead: LeadWithUser | null, ruleName: string) {
+async function runAction(action: Action, ctx: FireContext, lead: LeadWithUser | null, ruleName: string, trigger: Trigger) {
   switch (action.type) {
     case "SEND_WHATSAPP": {
       if (!lead) throw new Error("No lead in context");
@@ -155,6 +157,8 @@ async function runAction(action: Action, ctx: FireContext, lead: LeadWithUser | 
         vars,
         leadId: lead.id,
         automated: true,
+        // A no-contact nudge isn't contact: it would restart the silence, repeat forever and keep longer rules from ever running.
+        countsAsContact: trigger !== "NO_RESPONSE",
       });
       if (r.status === "FAILED") throw new Error(r.error ?? "WhatsApp send failed");
       return;
@@ -195,6 +199,9 @@ async function runAction(action: Action, ctx: FireContext, lead: LeadWithUser | 
   }
 }
 
+/** Most no-contact runs per rule and scheduler run; the rest go out on the next one. */
+const STALE_BATCH = 500;
+
 /**
  * Time-based automations. Called by /api/cron/run every 5–15 minutes from an external scheduler.
  * Each rule's delayMinutes is the look-ahead / inactivity threshold; AutomationRun keeps it idempotent.
@@ -212,6 +219,7 @@ export async function runScheduledAutomations(now = new Date()) {
     for (const a of appts) {
       summary.reminders += await fireTrigger("APPOINTMENT_REMINDER", {
         orgId: rule.organizationId,
+        ruleId: rule.id,
         leadId: a.leadId,
         refKey: `appt:${a.id}:${rule.delayMinutes}`,
         extra: { appointmentType: a.type },
@@ -228,19 +236,31 @@ export async function runScheduledAutomations(now = new Date()) {
   const staleRules = await db.automationRule.findMany({ where: { trigger: "NO_RESPONSE", active: true } });
   for (const rule of staleRules) {
     const cutoff = new Date(now.getTime() - rule.delayMinutes * 60_000);
-    const leads = await db.lead.findMany({
-      where: {
-        organizationId: rule.organizationId,
-        stage: { notIn: ["WON", "LOST", "DISQUALIFIED"] },
-        OR: [{ lastContactAt: { lt: cutoff } }, { lastContactAt: null, createdAt: { lt: cutoff } }],
-      },
-      select: { id: true, lastContactAt: true, createdAt: true },
-      take: 500,
-    });
-    for (const l of leads) {
-      const since = (l.lastContactAt ?? l.createdAt).toISOString();
-      summary.noResponse += await fireTrigger("NO_RESPONSE", { orgId: rule.organizationId, leadId: l.id, refKey: `stale:${l.id}:${since}` });
+    let fired = 0;
+    // Page through every silent lead; matching and already-handled leads are sorted out here, so only due ones cost a run.
+    for (let after: string | undefined; fired < STALE_BATCH; ) {
+      const leads = await db.lead.findMany({
+        where: {
+          organizationId: rule.organizationId,
+          stage: { notIn: ["WON", "LOST", "DISQUALIFIED"] },
+          OR: [{ lastContactAt: { lt: cutoff } }, { lastContactAt: null, createdAt: { lt: cutoff } }],
+          id: { gt: after },
+        },
+        orderBy: { id: "asc" },
+        take: STALE_BATCH,
+      });
+      const due = leads
+        .filter((l) => evaluateConditions((rule.conditions as unknown as Condition[]) ?? [], l as unknown as Record<string, unknown>))
+        .map((l) => ({ id: l.id, refKey: `stale:${l.id}:${(l.lastContactAt ?? l.createdAt).toISOString()}` }));
+      const runs = await db.automationRun.findMany({ where: { ruleId: rule.id, refKey: { in: due.map((l) => l.refKey) } }, select: { refKey: true } });
+      const done = new Set(runs.map((r) => r.refKey));
+      for (const l of due.filter((x) => !done.has(x.refKey)).slice(0, STALE_BATCH - fired)) {
+        fired += await fireTrigger("NO_RESPONSE", { orgId: rule.organizationId, ruleId: rule.id, leadId: l.id, refKey: l.refKey });
+      }
+      if (leads.length < STALE_BATCH) break;
+      after = leads[leads.length - 1].id;
     }
+    summary.noResponse += fired;
   }
 
   const expiringRules = await db.automationRule.findMany({ where: { trigger: "QUOTATION_EXPIRING", active: true } });
@@ -253,6 +273,7 @@ export async function runScheduledAutomations(now = new Date()) {
     for (const q of quotes) {
       summary.expiring += await fireTrigger("QUOTATION_EXPIRING", {
         orgId: rule.organizationId,
+        ruleId: rule.id,
         leadId: q.leadId,
         refKey: `qexp:${q.id}`,
         vars: { quoteNumber: q.number, validUntil: format(q.validUntil, "d MMM yyyy") },

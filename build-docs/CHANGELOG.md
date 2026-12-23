@@ -2,6 +2,11 @@
 
 _(one entry per feature commit)_
 
+## fix scheduled-rules (2026-12-23)
+- Visit reminders, no-contact and quotation-expiry rules each run only at their own delay. Before, every due rule also ran the others with the same trigger: with the default 24 h and 2 h reminders, a customer got 4 messages per visit instead of 2.
+- A no-contact nudge no longer counts as contact, so it goes out once per silence instead of repeating, and a longer rule (7 days) can still run after a shorter one (3 days).
+- The no-contact job reaches every silent lead, not only 500; at most 500 runs per rule per scheduler run.
+
 ## flow-send-failures (2026-12-23)
 - A flow stops on a message that wasn't sent (refused, unreachable, or reported failed later) instead of moving on. WhatsApp busy: 3 automatic retries, 5 min apart.
 - Runs panel: failed leads first, with step and reason, Retry and Retry all failed (`POST /api/flows/[id]/retry`). ✕ on a step = leads stopped there now.

@@ -116,6 +116,8 @@ export async function sendWhatsApp(opts: {
   leadId?: string | null;
   userId?: string | null;
   automated?: boolean;
+  /** false: leave the lead's lastContactAt alone (default true). */
+  countsAsContact?: boolean;
   /** Up to 3 quick-reply buttons (interactive message — valid inside the 24h service window). */
   buttons?: string[];
   /** Nurture analytics tags. */
@@ -203,7 +205,7 @@ export async function sendWhatsApp(opts: {
   await db.whatsAppMessage.update({ where: { id: msg.id }, data: { status, providerId: r.providerId, wasiMessageId: r.wasiMessageId, error } });
   if (r.optedOut && opts.leadId) await setMarketingConsent(opts.orgId, opts.leadId, "OPTED_OUT", { note: "Opted out at WhatsApp" });
   if (opts.leadId) {
-    await db.lead.update({ where: { id: opts.leadId }, data: { lastContactAt: new Date() } });
+    if (opts.countsAsContact !== false) await db.lead.update({ where: { id: opts.leadId }, data: { lastContactAt: new Date() } });
     await logActivity({
       orgId: opts.orgId,
       leadId: opts.leadId,
