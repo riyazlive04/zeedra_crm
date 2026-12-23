@@ -8,6 +8,7 @@ import { normalizePhone, humanize } from "../text";
 import { nextLeadCode, nextLeadCodes } from "../counter";
 import { logActivity, notify } from "../activity";
 import { fireTrigger } from "../automation/engine";
+import { setMarketingConsent } from "../marketing-consent";
 import { ApiError } from "../errors";
 import { can, isScopedRole } from "../rbac";
 import type { Session } from "../session";
@@ -229,7 +230,10 @@ export interface CreateLeadResult {
  * Creates a lead from any channel (form, API, CSV, WhatsApp). De-duplicates by phone within the
  * organisation: a repeat enquiry is logged on the existing lead instead of creating a clone.
  */
-export async function createLead(orgId: string, input: LeadCreateInput, actorId?: string | null): Promise<CreateLeadResult> {
+/** opts.marketingConsent (M3): recorded before LEAD_CREATED fires, so a flow's first Marketing template already carries it. */
+export async function createLead(orgId: string, input: LeadCreateInput, actorId?: string | null, opts: { marketingConsent?: { note: string } | null } = {}): Promise<CreateLeadResult> {
+  const formConsent = (leadId: string) =>
+    opts.marketingConsent ? setMarketingConsent(orgId, leadId, "OPTED_IN", { method: "website_form", note: opts.marketingConsent.note, actorId }) : null;
   const phone = normalizePhone(input.phone);
   if (!phone) throw new ApiError(400, "Invalid mobile number");
 
@@ -245,6 +249,7 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
     });
     if (existing.assignedToId)
       await notify(orgId, existing.assignedToId, "Existing lead enquired again", `${existing.name} · ${existing.code}`, `/leads/${existing.id}`);
+    await formConsent(existing.id);
     return { lead: existing, duplicate: true };
   }
 
@@ -284,6 +289,7 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
   if (assignedToId) {
     await notify(orgId, assignedToId, "New lead assigned to you", `${lead.name} · ${lead.city ?? ""}`, `/leads/${lead.id}`);
   }
+  await formConsent(lead.id);
   await fireTrigger("LEAD_CREATED", { orgId, leadId: lead.id, refKey: `created:${lead.id}` });
   const final = await requalify(lead.id, actorId);
   return { lead: final, duplicate: false };

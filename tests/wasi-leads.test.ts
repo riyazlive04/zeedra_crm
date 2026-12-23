@@ -294,3 +294,21 @@ describe("W6 AC3: the CRM holds no Meta Page token and the old Lead Ads routes a
     expect(offenders).toEqual([]);
   });
 });
+
+// M3 marketing consent from the form (build-docs/features/marketing-consent.md AC6).
+describe("M3 AC6: a Facebook form's consent answer is recorded on the lead", () => {
+  it("M3 AC6: 'Yes' to a WhatsApp updates question → OPTED_IN, method website_form, the question as the note", async () => {
+    await deliver(leadEvent(wasiLead(21, { answers: { full_name: "Meena", "can_we_send_you_updates_on_whatsapp?": "Yes" } })));
+    const lead = await db.lead.findFirstOrThrow({ where: { organizationId: orgId, phone: "919876543221" } });
+    expect(lead).toMatchObject({ marketingConsent: "OPTED_IN", marketingConsentMethod: "website_form" });
+    expect(lead.marketingConsentNote).toMatch(/updates on whatsapp/i);
+  });
+
+  it("M3 AC6: 'No' to the question, or no question → consent stays unknown", async () => {
+    await deliver(leadEvent(wasiLead(22, { answers: { full_name: "Ravi", "can_we_send_you_updates_on_whatsapp?": "No" } })));
+    await deliver(leadEvent(wasiLead(23)));
+    const leads = await db.lead.findMany({ where: { organizationId: orgId, phone: { in: ["919876543222", "919876543223"] } } });
+    expect(leads).toHaveLength(2);
+    for (const l of leads) expect(l.marketingConsent).toBeNull();
+  });
+});

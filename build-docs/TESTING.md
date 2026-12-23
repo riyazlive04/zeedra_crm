@@ -223,3 +223,9 @@
 - New `tests/marketing-consent-flow.test.ts` (3): `M2 AC5` on → OPTED_IN (method other, note names the flow) and the next Marketing template carries `optIn`; off → OPTED_OUT, the template is refused before Wasi and the run fails; an unknown value fails only that step.
 - Regression: full suite 30 files; 1 failure in `whatsapp-send.test.ts` W7 AC4 (pacing: 783 ms against a ≥ 790 ms bound) while the machine was busy. M2 doesn't touch send pacing; the file passed 36/36 on two reruns. Flaky timing bound, not a regression; left as is. `tsc --noEmit` clean.
 - Manual after deploy (owner): flow editor → Action → "Record marketing consent".
+
+### M3 marketing consent from lead forms (2026-12-23)
+- New `tests/marketing-consent-forms.test.ts` (11): consent questions and yes answers detected; "No" or "Maybe later", `whatsapp_number`, "best time to contact" and the property-ownership question are not consent; the answer stays on the timeline and is never taken as the phone.
+- `tests/wasi-leads.test.ts` +2 (`M3 AC6`): webhook form lead "Yes" → OPTED_IN, method `website_form`; "No" or no question → unknown.
+- `tests/marketing-consent-flow.test.ts` +1: consent is saved before LEAD_CREATED, so the flow's first Marketing template already carries `optIn`.
+- Regression: full suite 31 files / 553 pass. `tsc` clean, `next build` OK. No failures found.

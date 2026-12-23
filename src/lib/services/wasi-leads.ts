@@ -138,7 +138,7 @@ async function toLead(orgId: string, claimId: string, l: WasiLead, m: MappedMeta
 
   let created: Awaited<ReturnType<typeof createLead>>;
   try {
-    created = await createLead(orgId, parsed.data);
+    created = await createLead(orgId, parsed.data, null, { marketingConsent: m.marketingConsent });
   } catch (e) {
     if (e instanceof ApiError && e.status === 400) return skip("No valid phone number in the form");
     throw e;

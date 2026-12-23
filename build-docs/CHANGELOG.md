@@ -2,6 +2,9 @@
 
 _(one entry per feature commit)_
 
+## M3 marketing-consent from lead forms (2026-12-23)
+- A Facebook or Instagram form question about consent, opt-in or WhatsApp updates/offers answered yes → the lead is OPTED_IN (method `website_form`, the question and answer as the note). This is saved before LEAD_CREATED, so the welcome flow's template already carries it. Also applied to a repeat enquiry.
+
 ## M2 marketing-consent flow step (2026-12-23)
 - New flow action "Record marketing consent" (on / off): on → method `other`, note "Agreed in WhatsApp chat · flow <name>". Put it after a "Yes, send updates" reply.
 

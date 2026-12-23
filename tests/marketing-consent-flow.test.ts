@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
 import { seal } from "@/lib/secret-box";
 import { startFlow } from "@/lib/nurture/engine";
+import { createLead } from "@/lib/services/leads";
 import { DEFAULT_SETTINGS as FLOW_DEFAULTS, validateFlow, type FlowGraph } from "@/lib/nurture/types";
 import { DEFAULT_SETTINGS } from "@/lib/settings";
 
@@ -82,5 +83,18 @@ describe("M2 AC5: the flow step records consent and the next Marketing template 
     expect((await lead()).marketingConsent).toBeNull();
     const step = await db.flowStep.findFirstOrThrow({ where: { nodeId: "a" } });
     expect(step.outcome).toMatch(/^failed: Unknown consent value/);
+  });
+});
+
+describe("M3: form consent is saved before LEAD_CREATED, so the flow's first template carries it", () => {
+  it("M3: a new form lead with consent → the LEAD_CREATED flow's Marketing template goes out with optIn website_form", async () => {
+    const g = graph("OPTED_IN");
+    g.nodes[0].data = { kind: "trigger", trigger: "LEAD_CREATED", keywords: [], conditions: [] };
+    g.edges = [{ id: "1", source: "t", sourceHandle: "next", target: "m" }, { id: "3", source: "m", sourceHandle: "next", target: "e" }];
+    g.nodes = g.nodes.filter((n) => n.id !== "a");
+    await db.flow.create({ data: { organizationId: orgId, name: "Welcome", active: true, graph: g as object, settings: { ...FLOW_DEFAULTS, quietStart: 0, quietEnd: 0 } as object } });
+    await createLead(orgId, { name: "Meena", phone: "9840099999", source: "FACEBOOK" } as never, null, { marketingConsent: { note: "Lead form: Updates on WhatsApp? → Yes" } });
+    const sent = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(sent).toMatchObject({ type: "template", template: "offer", optIn: { method: "website_form", note: "Lead form: Updates on WhatsApp? → Yes" } });
   });
 });

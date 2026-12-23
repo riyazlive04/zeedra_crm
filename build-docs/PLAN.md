@@ -1,6 +1,6 @@
 # PLAN: Marketing consent (opt-in) per lead
 
-Status: **approved** (2026-12-23). Off is Zeedra-only (owner decision).
+Status: **approved** (2026-12-23). Off is Zeedra-only (owner decision). M1, M2, M3 built and pushed 2026-12-23.
 
 ## Goal and scope
 Production sends of Marketing templates fail with Wasi `consent_required`, because Zeedra never records or passes on consent. The team records consent per lead, switching it on or off. Flows record it from a chat tap, and form leads that ticked consent get it automatically. Zeedra sends it to Wasi with each template.

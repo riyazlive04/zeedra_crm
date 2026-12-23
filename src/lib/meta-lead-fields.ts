@@ -21,6 +21,8 @@ export interface MappedMetaLead {
   monthlyBill: number | null;
   monthlyUnits: number | null;
   ownsProperty: boolean | null;
+  /** M3: a consent question answered yes (question as the note). Anything else stays unknown. */
+  marketingConsent: { note: string } | null;
   extras: { question: string; answer: string }[];
 }
 
@@ -34,6 +36,15 @@ export function numberFromAnswer(raw: string): number | null {
   return Math.round(v);
 }
 
+// M3: a question asking to be contacted or to get updates on WhatsApp, or about consent / opt-in.
+const CONSENT_QUESTION = /(consent|opt_?in|marketing|whatsapp_(updates|offers|messages|contact)|(agree|receive|send|contact|message)[a-z]*_(.*_)?(whatsapp|updates|offers))/;
+const CONSENT_YES = /^(yes|y|true|i agree|agree|agreed|accept|accepted|checked)\b/i;
+
+/** M3: true only for a consent question answered yes; "no", "maybe" or another question → false. */
+export function isConsentYes(key: string, answer: string): boolean {
+  return CONSENT_QUESTION.test(clean(key)) && CONSENT_YES.test(answer.trim());
+}
+
 /** Humanises a slug key for the timeline: "what's_your_monthly_bill?" → "What's your monthly bill?" */
 const label = (k: string) => {
   const t = k.replace(/_/g, " ").trim();
@@ -41,7 +52,7 @@ const label = (k: string) => {
 };
 
 export function mapMetaFields(fieldData: MetaFieldDatum[]): MappedMetaLead {
-  const out: MappedMetaLead = { name: null, phone: null, email: null, city: null, state: null, pincode: null, address: null, monthlyBill: null, monthlyUnits: null, ownsProperty: null, extras: [] };
+  const out: MappedMetaLead = { name: null, phone: null, email: null, city: null, state: null, pincode: null, address: null, monthlyBill: null, monthlyUnits: null, ownsProperty: null, marketingConsent: null, extras: [] };
   let first: string | null = null;
   let last: string | null = null;
 
@@ -58,7 +69,10 @@ export function mapMetaFields(fieldData: MetaFieldDatum[]): MappedMetaLead {
     else if (k === "state" || k === "province") out.state ??= value;
     else if (k === "zip_code" || k === "post_code" || k === "postal_code" || k.includes("pin_code") || k.includes("pincode")) out.pincode ??= value.replace(/\D/g, "").slice(0, 6) || null;
     else if (k === "street_address" || k === "address" || k.includes("full_address")) out.address ??= value;
-    else if (/(^|_)(units?|kwh)(_|$)/.test(k) && out.monthlyUnits == null) out.monthlyUnits = numberFromAnswer(value);
+    else if (CONSENT_QUESTION.test(k)) {
+      if (CONSENT_YES.test(value)) out.marketingConsent ??= { note: `Lead form: ${label(f.name)} → ${value}`.slice(0, 200) };
+      out.extras.push({ question: label(f.name), answer: value });
+    } else if (/(^|_)(units?|kwh)(_|$)/.test(k) && out.monthlyUnits == null) out.monthlyUnits = numberFromAnswer(value);
     else if (/(bill|electricity|eb_|_eb|current_charge)/.test(k) && out.monthlyBill == null) out.monthlyBill = numberFromAnswer(value);
     else if (/(own|owner)/.test(k) && out.ownsProperty == null) {
       const v = value.toLowerCase();

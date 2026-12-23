@@ -69,3 +69,4 @@
   - The lead switch uses `POST /api/leads/[id]/actions {action:"marketingConsent", consent}`. The switch shows on the WhatsApp tab.
   - The local block uses the template's Zeedra `category` (MARKETING), whether or not the template is approved.
 - **M2 (2026-12-23):** action `SET_MARKETING_CONSENT {value}`. Flow graphs are stored as JSON, so there is no API schema change. An unknown value fails only that step.
+- **M3 (2026-12-23):** `isConsentYes` / `mapMetaFields().marketingConsent` in `meta-lead-fields.ts`; `createLead(..., {marketingConsent})` saves it before LEAD_CREATED (and on a repeat enquiry). Open: Meta's own form disclaimer tick boxes may not reach Zeedra in `answers` (ask Wasi); a custom question works.
