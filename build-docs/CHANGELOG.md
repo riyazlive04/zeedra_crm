@@ -2,6 +2,10 @@
 
 _(one entry per feature commit)_
 
+## M4 marketing-consent-org (2026-12-23)
+- Settings → Integrations → WhatsApp: "Marketing consent" row (Confirmed / Not confirmed, live from Wasi) with Enable (Wasi's statement, unticked box) and Withdraw. Owner or admin only; blocked in "View as". Audited; nothing stored, no migration.
+- The `consent_required` error now points to this page.
+
 ## lead-direction (2026-12-23)
 - New `Lead.direction` (Inbound / Outbound). It's set on the New lead form and defaults from Source (cold call, exhibition → Outbound; everything else, channel partner included → Inbound).
 - Flow and automation condition "Direction". The value is saved before LEAD_CREATED fires.

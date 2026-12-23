@@ -1,3 +1,14 @@
+# PLAN: Business-level marketing consent (M4)
+
+Status: **approved** (owner, 2026-12-23). Built and tested; release pending. Doc: features/marketing-consent-org.md.
+
+- **Goal:** an owner or admin confirms or withdraws marketing consent in Settings → Integrations, through Wasi's new API.
+- **Out of scope:** changing per-lead consent; bulk opt-in of leads; stopping a flow when a send fails (separate fix).
+- **Supersedes** "Wasi's business-wide consent has no API" in the plan below.
+- **Build order:** Wasi client → route (role and "View as" checks) → Settings row and dialog → error text → tests → regression.
+
+---
+
 # PLAN: Lead direction (Inbound / Outbound)
 
 Status: **approved** (2026-12-23). Channel partner = Inbound (owner decision).

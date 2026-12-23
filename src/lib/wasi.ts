@@ -256,6 +256,12 @@ const FLAGGED_MESSAGE = {
   payment_needed: "Your WhatsApp plan needs payment. Use Pay now in the WhatsApp card above.",
 } as const;
 
+/** Stores a cancelled key or unpaid plan, and returns the error to show (409, never 401: the client reads that as "log in again"). */
+async function flagAccount(orgId: string, status: keyof typeof FLAGGED_MESSAGE) {
+  await db.organization.update({ where: { id: orgId }, data: { wasiStatus: status } });
+  return new ApiError(409, FLAGGED_MESSAGE[status]);
+}
+
 /**
  * A one-time Wasi page for this tenant that needs no Wasi login (developers page, "Account links"): connect
  * Facebook Pages, or pay. Single-use, 30 minutes; the token is in the url's # fragment, so the url is passed on
@@ -263,20 +269,16 @@ const FLAGGED_MESSAGE = {
  * client reads that as "log in again").
  */
 export async function createAccountLink(orgId: string, purpose: AccountLinkPurpose): Promise<{ url: string; expiresAt: string | null }> {
-  const flag = async (status: keyof typeof FLAGGED_MESSAGE) => {
-    await db.organization.update({ where: { id: orgId }, data: { wasiStatus: status } });
-    return new ApiError(409, FLAGGED_MESSAGE[status]);
-  };
   let r: Awaited<ReturnType<typeof wasiRequest>>;
   try {
     r = await wasiRequest(orgId, "POST", "/api/v1/account/links", { purpose });
   } catch (e) {
-    if (e instanceof WasiKeyError) throw await flag("reconnect_needed");
+    if (e instanceof WasiKeyError) throw await flagAccount(orgId, "reconnect_needed");
     console.error("[wasi] account link unreachable", orgId, purpose, e instanceof Error ? e.name : "error");
     throw new ApiError(502, WASI_UNREACHABLE);
   }
   const flagged = statusFromHttp(r.status);
-  if (flagged) throw await flag(flagged);
+  if (flagged) throw await flagAccount(orgId, flagged);
   const code = (r.data as { error?: { code?: unknown } } | null)?.error?.code;
   if (!r.ok && typeof code === "string" && LINK_ERRORS[code]) throw new ApiError(r.status === 403 ? 403 : 409, LINK_ERRORS[code]);
   const link = accountLink.safeParse(r.data);
@@ -285,4 +287,66 @@ export async function createAccountLink(orgId: string, purpose: AccountLinkPurpo
     throw new ApiError(502, WASI_UNREACHABLE);
   }
   return { url: link.data.url, expiresAt: link.data.expires_at ?? null };
+}
+
+const orgConsent = z.object({
+  marketing_consent: z.object({
+    confirmed: z.boolean(),
+    confirmed_at: z.string().nullish(),
+    statement: z.object({ version: z.string().min(1), text: z.string().trim().min(1) }),
+  }),
+});
+export interface OrgMarketingConsent {
+  confirmed: boolean;
+  confirmedAt: string | null;
+  /** The legal text the business accepts. Shown exactly as Wasi returns it, never hardcoded. */
+  statement: { version: string; text: string };
+}
+const CONSENT_ERRORS: Record<string, string> = {
+  statement_outdated: "The wording has changed. Read the new text and confirm again.",
+  partner_key_required: "This WhatsApp connection can't change marketing consent. Reconnect WhatsApp, then try again.",
+};
+
+/**
+ * M4: the business-wide marketing consent, which lives only at Wasi (build-docs/features/marketing-consent-org.md).
+ * Without `change` it is read; with it, confirmed or withdrawn. An unexpected answer throws: it never reads as confirmed.
+ */
+export async function orgMarketingConsent(
+  orgId: string,
+  change?: ({ confirmed: true; statementVersion: string } | { confirmed: false }) & { confirmedBy: string; userId: string },
+): Promise<OrgMarketingConsent> {
+  let r: Awaited<ReturnType<typeof wasiRequest>>;
+  try {
+    r = change
+      ? await wasiRequest(orgId, "PUT", "/api/v1/account/marketing-consent", {
+          confirmed: change.confirmed,
+          confirmed_by: change.confirmedBy,
+          ...(change.confirmed ? { statement_version: change.statementVersion } : {}),
+        })
+      : await wasiRequest(orgId, "GET", "/api/v1/account");
+  } catch (e) {
+    if (e instanceof WasiKeyError) throw await flagAccount(orgId, "reconnect_needed");
+    console.error("[wasi] marketing consent unreachable", orgId, e instanceof Error ? e.name : "error");
+    throw new ApiError(502, WASI_UNREACHABLE);
+  }
+  const flagged = statusFromHttp(r.status);
+  if (flagged) throw await flagAccount(orgId, flagged);
+  const code = (r.data as { error?: { code?: unknown } } | null)?.error?.code;
+  if (!r.ok && typeof code === "string" && CONSENT_ERRORS[code]) throw new ApiError(409, CONSENT_ERRORS[code]);
+  // Wasi accepted the change: recorded even if the answer below can't be read.
+  if (r.ok && change)
+    await audit({
+      orgId,
+      userId: change.userId,
+      action: change.confirmed ? "confirm" : "withdraw",
+      entity: "marketing_consent",
+      meta: { by: change.confirmedBy, ...(change.confirmed ? { statementVersion: change.statementVersion } : {}) },
+    });
+  const parsed = orgConsent.safeParse(r.data);
+  if (!r.ok || !parsed.success) {
+    console.error("[wasi] marketing consent failed", orgId, r.status, typeof code === "string" ? code : "");
+    throw new ApiError(502, WASI_UNREACHABLE);
+  }
+  const c = parsed.data.marketing_consent;
+  return { confirmed: c.confirmed, confirmedAt: c.confirmed_at ?? null, statement: c.statement };
 }

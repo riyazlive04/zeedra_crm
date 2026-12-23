@@ -10,6 +10,7 @@ import { Plus, Trash2, Copy, RefreshCw, CheckCircle2, XCircle, CalendarDays, Mes
 import { Avatar, Badge, Button, Card, CardHeader, Field, ProgressBar, type Tone } from "../ui";
 import { bodyVariables, isBuiltInVar } from "@/lib/template-rules";
 import { HEADER_LABEL, TemplateEditor, parseButtons, statusBadge, type Template } from "./template-editor";
+import { MarketingConsentRow } from "./marketing-consent-row";
 import { Modal } from "../modal";
 import { NumberInput, Segmented, YesNo } from "../form-controls";
 import { api } from "@/lib/client";
@@ -1135,6 +1136,7 @@ function WhatsAppCard({ whatsapp, configured, result }: { whatsapp: WhatsAppView
                 </button>
               </div>
             )}
+            {whatsapp.connected && <MarketingConsentRow />}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-slate-500">Messages, replies and delivery ticks flow automatically. No token or webhook setup is needed.</p>
               <Button

@@ -236,3 +236,10 @@
 - AC7 runs the migration's portable UPDATE on SQLite. The Postgres `CREATE TYPE` guard isn't exercised locally.
 - Regression: full suite 32 files / 564 tests pass. `tsc --noEmit` clean. `next lint` isn't configured in the repo (pre-existing).
 - Manual (UI): the create-form toggle following Source, and the badge switch. Not run in a browser this session.
+
+### M4 marketing-consent-org (2026-12-23)
+- New `tests/marketing-consent-org.test.ts` (26), named by AC: AC1, AC3–AC10 and bad input.
+- Browser (Playwright, local app, fake Wasi): AC1 exact statement; AC2 unticked, Confirm disabled, unticked again on reopening; AC3 confirm; AC4 withdraw; AC7 wording changed mid-dialog → new text, unticked; AC8 outage hides Enable, Try again recovers. All pass.
+- Regression: full suite 33 files / 590 pass; `tsc` clean; `next build` passes.
+- Found, not caused by M4: Settings → Integrations overflows 7 px at 390 px wide (long URL in a `<code>`, Google Calendar card). Not fixed.
+- Not tested: the real Wasi API. Owner to confirm, check and withdraw on a test tenant.
