@@ -302,6 +302,8 @@ model Lead {
   // ── Ownership & lifecycle
   assignedToId   String?
   createdById    String?
+  /// L2: a past lead-form submission pulled from Meta. It ran no automations; NO_RESPONSE rules skip it until someone contacts it.
+  pastLead       Boolean   @default(false)
   nextFollowUpAt DateTime?
   lastContactAt  DateTime?
   lostReason     String?

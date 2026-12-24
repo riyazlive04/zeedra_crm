@@ -244,6 +244,8 @@ export async function runScheduledAutomations(now = new Date()) {
           organizationId: rule.organizationId,
           stage: { notIn: ["WON", "LOST", "DISQUALIFIED"] },
           OR: [{ lastContactAt: { lt: cutoff } }, { lastContactAt: null, createdAt: { lt: cutoff } }],
+          // A past lead pulled from Meta isn't nudged until someone has contacted it.
+          NOT: { pastLead: true, lastContactAt: null },
           id: { gt: after },
         },
         orderBy: { id: "asc" },

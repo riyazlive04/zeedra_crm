@@ -2,6 +2,11 @@
 
 _(one entry per feature commit)_
 
+## 2026-12-25 feat(facebook-pages): connected Pages and past leads
+- Settings → Integrations shows each connected Facebook Page by name and whether it works, with "Pull past leads".
+- "Import recent leads" is now "Check for missed leads" and says so when it finds nothing.
+- Past leads send no messages and start no flows. Migration `20261225010000_past_leads`.
+
 ## fix scheduled-rules (2026-12-23)
 - Visit reminders, no-contact and quotation-expiry rules each run only at their own delay. Before, every due rule also ran the others with the same trigger: with the default 24 h and 2 h reminders, a customer got 4 messages per visit instead of 2.
 - A no-contact nudge no longer counts as contact, so it goes out once per silence instead of repeating, and a longer rule (7 days) can still run after a shorter one (3 days).

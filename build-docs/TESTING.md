@@ -254,3 +254,8 @@
 - New `tests/scheduled-rules.test.ts` (6): 24 h + 2 h reminders, 5-day + 2-day quotation expiry, event triggers still run every rule, 3-day + 7-day no-contact, other automated messages still count as contact, a due lead behind 500 others. 4 of the 6 fail on the old code.
 - Full suite 618 tests (35 files) in three parallel parts with their own databases: 617 passed, 1 timed out (wasi-webhook-fast-ack AC1, 5 s limit). That part rerun alone: 192/192. The test takes about 4.8 s with and without this fix, so it can time out on a busy machine; not changed. `tsc` clean; `next build` passes.
 - Not tested: real WhatsApp sends and the real scheduler.
+
+## facebook-pages-past-leads, 2026-12-25
+- `tests/facebook-pages.test.ts` maps to AC1–AC6; AC7 = full suite, 640 passed. Typecheck and production build pass.
+- Browser check against a fake Wasi: couldn't check, not connected, nothing new, needs reconnecting, pull with progress; 3 past leads added with 0 messages and 0 tasks. Desktop and 375 px.
+- Found and fixed: a pull that finished before the first check never brought its leads in; "no response" rules would have messaged past leads later.

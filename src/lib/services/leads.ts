@@ -162,7 +162,7 @@ export function qualify(lead: QualifyInput, s: OrgSettings) {
 const stageTitle = (from: LeadStage, to: LeadStage) => `Stage ${humanize(from)} → ${humanize(to)}`;
 
 /** Recomputes qualification, score, temperature and sizing; fires automations on changes. */
-export async function requalify(leadId: string, actorId?: string | null): Promise<Lead> {
+export async function requalify(leadId: string, actorId?: string | null, opts: { quiet?: boolean } = {}): Promise<Lead> {
   const lead = await db.lead.findUniqueOrThrow({ where: { id: leadId } });
   const org = await db.organization.findUniqueOrThrow({ where: { id: lead.organizationId }, select: { settings: true } });
   const q = qualify(lead, parseSettings(org.settings));
@@ -171,7 +171,7 @@ export async function requalify(leadId: string, actorId?: string | null): Promis
 
   if (q.qualification) {
     await logActivity({ orgId: lead.organizationId, leadId: lead.id, userId: actorId, type: "QUALIFICATION", ...q.qualification });
-    await fireTrigger(basicQualified ? "LEAD_QUALIFIED" : "LEAD_DISQUALIFIED", {
+    if (!opts.quiet) await fireTrigger(basicQualified ? "LEAD_QUALIFIED" : "LEAD_DISQUALIFIED", {
       orgId: lead.organizationId,
       leadId: lead.id,
       refKey: `basic:${lead.id}:${basicQualified}`,
@@ -179,18 +179,18 @@ export async function requalify(leadId: string, actorId?: string | null): Promis
   }
   if (q.temperature) {
     await logActivity({ orgId: lead.organizationId, leadId: lead.id, userId: actorId, type: "QUALIFICATION", ...q.temperature });
-    await fireTrigger("TEMPERATURE_CHANGED", {
+    if (!opts.quiet) await fireTrigger("TEMPERATURE_CHANGED", {
       orgId: lead.organizationId,
       leadId: lead.id,
       refKey: `temp:${lead.id}:${temperature}:${Date.now()}`,
       extra: { previousTemperature: lead.temperature },
     });
   }
-  if (q.stageChange) await onStageChanged(updated, lead.stage, actorId);
+  if (q.stageChange) await onStageChanged(updated, lead.stage, actorId, opts);
   return updated;
 }
 
-export async function onStageChanged(lead: Lead, from: LeadStage, actorId?: string | null) {
+export async function onStageChanged(lead: Lead, from: LeadStage, actorId?: string | null, opts: { quiet?: boolean } = {}) {
   await logActivity({
     orgId: lead.organizationId,
     leadId: lead.id,
@@ -198,7 +198,7 @@ export async function onStageChanged(lead: Lead, from: LeadStage, actorId?: stri
     type: "STAGE_CHANGE",
     title: stageTitle(from, lead.stage),
   });
-  await fireTrigger("STAGE_CHANGED", {
+  if (!opts.quiet) await fireTrigger("STAGE_CHANGED", {
     orgId: lead.organizationId,
     leadId: lead.id,
     refKey: `stage:${lead.id}:${lead.stage}:${Date.now()}`,
@@ -232,8 +232,9 @@ export interface CreateLeadResult {
  * Creates a lead from any channel (form, API, CSV, WhatsApp). De-duplicates by phone within the
  * organisation: a repeat enquiry is logged on the existing lead instead of creating a clone.
  */
-/** opts.marketingConsent (M3): recorded before LEAD_CREATED fires, so a flow's first Marketing template already carries it. */
-export async function createLead(orgId: string, input: LeadCreateInput, actorId?: string | null, opts: { marketingConsent?: { note: string } | null } = {}): Promise<CreateLeadResult> {
+/** opts.marketingConsent (M3): recorded before LEAD_CREATED fires, so a flow's first Marketing template already carries it.
+ * opts.past (L2): an old submission pulled from Meta. No automations, flows or per-lead notifications, and an old "yes" never changes a consent already set. */
+export async function createLead(orgId: string, input: LeadCreateInput, actorId?: string | null, opts: { marketingConsent?: { note: string } | null; past?: boolean } = {}): Promise<CreateLeadResult> {
   const formConsent = (leadId: string) =>
     opts.marketingConsent ? setMarketingConsent(orgId, leadId, "OPTED_IN", { method: "website_form", note: opts.marketingConsent.note, actorId }) : null;
   const phone = normalizePhone(input.phone);
@@ -249,9 +250,9 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
       title: `Repeat enquiry via ${humanize(input.source ?? "OTHER")}`,
       body: input.campaign ? `Campaign: ${input.campaign}` : undefined,
     });
-    if (existing.assignedToId)
+    if (existing.assignedToId && !opts.past)
       await notify(orgId, existing.assignedToId, "Existing lead enquired again", `${existing.name} · ${existing.code}`, `/leads/${existing.id}`);
-    await formConsent(existing.id);
+    if (!opts.past || !existing.marketingConsent) await formConsent(existing.id);
     return { lead: existing, duplicate: true };
   }
 
@@ -278,6 +279,7 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
       state: input.state ?? s.state,
       assignedToId,
       createdById: actorId ?? null,
+      pastLead: Boolean(opts.past),
       sitePinned: false,
     },
   });
@@ -289,12 +291,12 @@ export async function createLead(orgId: string, input: LeadCreateInput, actorId?
     type: "SYSTEM",
     title: `Lead created from ${humanize(lead.source)}`,
   });
-  if (assignedToId) {
+  if (assignedToId && !opts.past) {
     await notify(orgId, assignedToId, "New lead assigned to you", `${lead.name} · ${lead.city ?? ""}`, `/leads/${lead.id}`);
   }
   await formConsent(lead.id);
-  await fireTrigger("LEAD_CREATED", { orgId, leadId: lead.id, refKey: `created:${lead.id}` });
-  const final = await requalify(lead.id, actorId);
+  if (!opts.past) await fireTrigger("LEAD_CREATED", { orgId, leadId: lead.id, refKey: `created:${lead.id}` });
+  const final = await requalify(lead.id, actorId, { quiet: opts.past });
   return { lead: final, duplicate: false };
 }
 

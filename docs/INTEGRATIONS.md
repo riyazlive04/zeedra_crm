@@ -41,8 +41,8 @@ Requests use structured outputs and the server-side refusal fallback (`fallbacks
 
 **Facebook & Instagram lead forms (through Wasi).** Wasi holds Meta's Lead Ads permission, so Zeedra stores no Facebook token.
 1. Connect WhatsApp first (Settings → Integrations → WhatsApp). Leads use the same Wasi account.
-2. In **Settings → Integrations → Facebook & Instagram leads**, click **Connect Facebook Pages**. A new tab opens straight on the Facebook step (no Wasi login). Log in to Facebook as a full admin of the Page and allow every permission Facebook asks for, then come back: recent leads are imported at once.
-3. New submissions arrive instantly (Wasi's `lead.received` webhook) and become leads with source Facebook or Instagram. The scheduler (section 5) and the **Import recent leads** button catch up on anything missed. Submissions without a usable phone number are listed on the card with the reason.
+2. In **Settings → Integrations → Facebook & Instagram leads**, click **Connect Facebook Pages**. A new tab opens straight on the Facebook step (no Wasi login). Log in to Facebook as a full admin of the Page and allow every permission Facebook asks for, then come back: the card shows the Page and whether it is connected. Click **Pull past leads** to bring in leads from the last 90 days (Meta's limit); they are added without messages or automations.
+3. New submissions arrive instantly (Wasi's `lead.received` webhook) and become leads with source Facebook or Instagram. The scheduler (section 5) and the **Check for missed leads** button catch up on anything missed. Submissions without a usable phone number are listed on the card with the reason.
 
 **API** (Zapier/Make, IndiaMART/JustDial push, your own site):
 

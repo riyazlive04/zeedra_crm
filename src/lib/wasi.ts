@@ -245,7 +245,7 @@ export async function refreshWasiAccounts(deadline: number) {
 
 export type AccountLinkPurpose = "facebook_pages" | "pay";
 const accountLink = z.object({ url: z.string().url().startsWith("https://"), expires_at: z.string().nullish() });
-const WASI_UNREACHABLE = "Wasi could not be reached. Try again in a few minutes.";
+export const WASI_UNREACHABLE = "Wasi could not be reached. Try again in a few minutes.";
 const LINK_ERRORS: Record<string, string> = {
   social_not_enabled: "Facebook leads aren't switched on for this account yet. Contact support.",
   lead_ads_unavailable: "Connecting Facebook Pages isn't available right now. Try later.",
@@ -257,7 +257,7 @@ const FLAGGED_MESSAGE = {
 } as const;
 
 /** Stores a cancelled key or unpaid plan, and returns the error to show (409, never 401: the client reads that as "log in again"). */
-async function flagAccount(orgId: string, status: keyof typeof FLAGGED_MESSAGE) {
+export async function flagAccount(orgId: string, status: keyof typeof FLAGGED_MESSAGE) {
   await db.organization.update({ where: { id: orgId }, data: { wasiStatus: status } });
   return new ApiError(409, FLAGGED_MESSAGE[status]);
 }

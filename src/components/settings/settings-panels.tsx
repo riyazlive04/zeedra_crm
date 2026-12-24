@@ -3,13 +3,14 @@
 import { MODULES, defaultModules } from "@/lib/modules";
 import type { RoleName } from "@/lib/session";
 import { TimeAgo } from "../time-ago";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import clsx from "clsx";
 import { Plus, Trash2, Copy, RefreshCw, CheckCircle2, XCircle, CalendarDays, MessageCircle, Sparkles, KeyRound, Globe, Clock, CreditCard, Check } from "lucide-react";
 import { Avatar, Badge, Button, Card, CardHeader, Field, ProgressBar, type Tone } from "../ui";
 import { bodyVariables, isBuiltInVar } from "@/lib/template-rules";
 import { HEADER_LABEL, TemplateEditor, parseButtons, statusBadge, type Template } from "./template-editor";
+import { FacebookPages, type PagesState } from "./facebook-pages";
 import { MarketingConsentRow } from "./marketing-consent-row";
 import { Modal } from "../modal";
 import { NumberInput, Segmented, YesNo } from "../form-controls";
@@ -21,9 +22,10 @@ import { ROLE_LABEL } from "@/lib/rbac";
 import { ROLES } from "@/lib/validators";
 import { PROJECT_STAGES } from "@/lib/defaults";
 import { humanize, templateVariables, formatINR } from "@/lib/text";
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import type { PlanDef } from "@/lib/billing/plans";
 import type { WhatsAppView } from "@/lib/wa-connection";
+import type { ConnectedPage } from "@/lib/services/wasi-pages";
 
 function useSaver() {
   const router = useRouter();
@@ -1176,6 +1178,61 @@ export function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [pages, setPages] = useState<PagesState>({ status: "loading" });
+  const [starting, setStarting] = useState<string | null>(null);
+
+  const loadPages = useCallback(async () => {
+    try {
+      const { pages } = await api<{ pages: ConnectedPage[] }>("/api/integrations/facebook-pages");
+      setPages({ status: "ready", pages });
+      return pages;
+    } catch (e) {
+      setPages({ status: "error", message: e instanceof Error ? e.message : "" });
+      return null;
+    }
+  }, []);
+  useEffect(() => {
+    if (!leads.connected) return;
+    void loadPages().then((list) => {
+      // A pull that ended while this page was closed: bring its leads in now.
+      const waiting = list?.some((p) => p.pull && p.pull.status !== "running" && p.pull.imported > 0 && p.pull.at && (!leads.syncedAt || p.pull.at > leads.syncedAt));
+      if (waiting) void importNow();
+    });
+    // Once per visit; syncedAt changes after every import.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leads.connected, loadPages]);
+
+  // While Wasi pulls past leads, follow it; when it ends, bring the leads in.
+  const pulling = pages.status === "ready" && pages.pages.some((p) => p.pull?.status === "running");
+  const wasPulling = useRef(false);
+  useEffect(() => {
+    if (pulling) {
+      wasPulling.current = true;
+      const t = setInterval(loadPages, 5000);
+      return () => clearInterval(t);
+    }
+    if (wasPulling.current && pages.status === "ready") {
+      wasPulling.current = false;
+      void importNow();
+    }
+    // importNow only reads stable setters and the router.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pulling, pages.status, loadPages]);
+
+  async function pullPast(pageId: string) {
+    setStarting(pageId);
+    try {
+      await api("/api/integrations/facebook-pages", { body: { pageId } });
+      const list = await loadPages();
+      if (list?.find((p) => p.pageId === pageId)?.pull?.status === "running") return; // followed above until it ends
+      wasPulling.current = !list; // couldn't check: bring the leads in once a check works
+      if (list) await importNow(); // a small Page can finish before the first check
+    } catch (e) {
+      toast.error("Pull past leads", e instanceof Error ? e.message : undefined);
+    } finally {
+      setStarting(null);
+    }
+  }
 
   async function connectPages() {
     setConnecting(true);
@@ -1191,14 +1248,24 @@ export function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
   async function importNow() {
     setBusy(true);
     try {
-      const r = await api<{ fetched: number; created: number; skipped: number; error: string | null }>("/api/integrations/facebook-leads", { body: {} });
-      if (r.error) toast.error("Facebook leads", `${r.created} new imported. ${LEAD_IMPORT_ERROR[r.error] ?? ""}`);
-      else toast.success("Facebook leads imported", `${r.created} new of ${r.fetched} checked${r.skipped ? `, ${r.skipped} not imported` : ""}.`);
+      const sum = { fetched: 0, created: 0, skipped: 0 };
+      let r: { fetched: number; created: number; skipped: number; error: string | null; more?: boolean };
+      do {
+        r = await api("/api/integrations/facebook-leads", { body: {} });
+        sum.fetched += r.fetched;
+        sum.created += r.created;
+        sum.skipped += r.skipped;
+      } while (r.more && !r.error);
+      const known = sum.fetched - sum.created - sum.skipped;
+      if (r.error) toast.error("Facebook leads", `${sum.created} new added. ${LEAD_IMPORT_ERROR[r.error] ?? ""}`);
+      else if (!sum.created && !sum.skipped) toast.info("No new Facebook leads", "To get leads from before the Page was connected, use Pull past leads.");
+      else toast.success("Facebook leads", `${sum.created} new${known ? `, ${known} already here` : ""}${sum.skipped ? `, ${sum.skipped} not added` : ""}.`);
       router.refresh();
     } catch (e) {
       toast.error("Facebook leads", e instanceof Error ? e.message : undefined);
     } finally {
       setBusy(false);
+      void loadPages();
     }
   }
 
@@ -1210,7 +1277,7 @@ export function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
           Connect the Facebook Pages whose lead forms should come here. They use the same account as WhatsApp. New submissions arrive instantly; anything missed is imported by the scheduler.
         </p>
         <p className="text-xs leading-relaxed text-slate-600">
-          When Facebook opens, log in to Facebook as a full admin of the Page and allow every permission Facebook asks for. Then come back to this tab: recent leads are imported straight away.
+          When Facebook opens, log in to Facebook as a full admin of the Page and allow every permission Facebook asks for. Then come back to this tab: the Page appears below, and you can pull its past leads.
         </p>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
           <span>
@@ -1218,10 +1285,11 @@ export function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
           </span>
           <span>Last import: {leads.syncedAt ? <TimeAgo date={leads.syncedAt} /> : "never"}</span>
         </div>
+        {leads.connected && <FacebookPages state={pages} starting={starting} onPull={pullPast} onRetry={loadPages} />}
         <div className="text-xs text-slate-700">
-          <b>Pages sending leads</b>
+          <b>Leads by Page</b>
           {leads.pages.length === 0 ? (
-            <p className="mt-1 text-slate-500">No Page has sent a lead yet. A Page you connect in Wasi appears here after its first submission.</p>
+            <p className="mt-1 text-slate-500">No Page has sent a lead yet.</p>
           ) : (
             <ul className="mt-1 divide-y divide-slate-100">
               {leads.pages.map((p) => (
@@ -1265,8 +1333,8 @@ export function FacebookLeadsCard({ leads }: { leads: FacebookLeadsState }) {
           <Button onClick={connectPages} loading={connecting} disabled={!leads.connected}>
             <Globe className="h-4 w-4" /> Connect Facebook Pages
           </Button>
-          <Button onClick={importNow} loading={busy} disabled={!leads.connected}>
-            <RefreshCw className="h-4 w-4" /> Import recent leads
+          <Button onClick={importNow} loading={busy} disabled={busy || !leads.connected}>
+            <RefreshCw className="h-4 w-4" /> Check for missed leads
           </Button>
         </div>
       </div>

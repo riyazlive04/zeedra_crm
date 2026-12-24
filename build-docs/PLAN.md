@@ -1,3 +1,15 @@
+# PLAN: Connected Facebook Pages and past leads (L2)
+
+Status: **approved** (owner, 2026-12-25). Built and tested; release pending (Wasi goes first). Doc: features/facebook-pages-past-leads.md.
+
+- **Goal:** Settings shows which Facebook Pages are connected, and one button pulls their past leads (up to 90 days, Meta's limit).
+- **Out of scope:** disconnecting or pausing a Page from Zeedra; choosing single forms.
+- **Respects:** Zeedra holds no Meta tokens, so Wasi does the Meta calls; imports don't run automations by default (owner, 2026-12-22).
+- **Changes:** the Pages list was waiting on Wasi (2026-12-22); this builds it in Wasi, plus a past-lead import route.
+- **Build order:** Wasi API, tests, deploy -> Zeedra Pages list -> past-lead pull without automations -> card -> regression.
+
+---
+
 # PLAN: Flow send failures (stop, show why, retry)
 
 Status: **approved** (owner, 2026-12-23). Built and tested; release pending. Doc: features/flow-send-failures.md.

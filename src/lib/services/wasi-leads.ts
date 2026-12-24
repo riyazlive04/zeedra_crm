@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "../db";
 import { ApiError } from "../errors";
-import { logActivity } from "../activity";
+import { logActivity, notify } from "../activity";
 import { leadCreateSchema } from "../validators";
 import { createLead } from "./leads";
 import { mapMetaFields, type MappedMetaLead, type MetaFieldDatum } from "../meta-lead-fields";
@@ -50,7 +50,8 @@ const wasiLeadSchema = z.object({
   phone: text,
   email: text,
   answers,
-  created_time: time,
+  created_time: time, // submitted at Meta
+  created_at: time, // received by Wasi
 });
 export type WasiLead = z.infer<typeof wasiLeadSchema> & { id: string };
 
@@ -59,6 +60,10 @@ export function parseWasiLead(raw: unknown): WasiLead | null {
   const l = wasiLeadSchema.safeParse(raw);
   return l.success && l.data.id ? { ...l.data, id: l.data.id } : null;
 }
+
+// L2: a lead Wasi received this long after it was submitted was pulled from Meta's history, not sent live.
+const PAST_AFTER_MS = 24 * 3600_000;
+const isPast = (l: WasiLead) => Boolean(l.created_time && l.created_at && l.created_at.getTime() - l.created_time.getTime() > PAST_AFTER_MS);
 
 export type IngestResult = "created" | "duplicate" | "skipped" | "seen";
 
@@ -138,7 +143,7 @@ async function toLead(orgId: string, claimId: string, l: WasiLead, m: MappedMeta
 
   let created: Awaited<ReturnType<typeof createLead>>;
   try {
-    created = await createLead(orgId, parsed.data, null, { marketingConsent: m.marketingConsent });
+    created = await createLead(orgId, parsed.data, null, { marketingConsent: m.marketingConsent, past: isPast(l) });
   } catch (e) {
     if (e instanceof ApiError && e.status === 400) return skip("No valid phone number in the form");
     throw e;
@@ -203,6 +208,7 @@ export interface LeadImportSummary {
   duplicate: number;
   skipped: number;
   error: LeadImportError | null;
+  more?: true; // stopped by the deadline or page limit: the next run carries on
 }
 
 /**
@@ -213,6 +219,7 @@ export interface LeadImportSummary {
  */
 export async function importWasiLeads(orgId: string, deadline = Infinity): Promise<LeadImportSummary> {
   const org = await db.organization.findUniqueOrThrow({ where: { id: orgId }, select: { wasiLeadsCursor: true } });
+  const started = new Date();
   let cursor = org.wasiLeadsCursor;
   let restarted = false;
   const s: LeadImportSummary = { fetched: 0, created: 0, duplicate: 0, skipped: 0, error: null };
@@ -273,9 +280,21 @@ export async function importWasiLeads(orgId: string, deadline = Infinity): Promi
     if (!next || next === cursor) break;
     cursor = next;
     await db.organization.update({ where: { id: orgId }, data: { wasiLeadsCursor: cursor } });
+    if (i + 1 >= MAX_PAGES || Date.now() >= deadline) s.more = true;
   }
+  if (s.created) await notifyPastLeads(orgId, started);
   if (!s.error) await db.organization.update({ where: { id: orgId }, data: { metaLeadsSyncedAt: new Date() } });
   return s;
+}
+
+/** Past leads don't notify one by one: each assignee gets one line per run. */
+async function notifyPastLeads(orgId: string, since: Date) {
+  const groups = await db.lead.groupBy({
+    by: ["assignedToId"],
+    where: { organizationId: orgId, pastLead: true, assignedToId: { not: null }, createdAt: { gte: since } },
+    _count: { _all: true },
+  });
+  for (const g of groups) await notify(orgId, g.assignedToId!, g._count._all === 1 ? "1 past lead assigned to you" : `${g._count._all} past leads assigned to you`, "From your Facebook lead forms", "/leads");
 }
 
 /** Scheduler: catch up every connected tenant; one failing doesn't stop the others. Orgs not started by the deadline wait for the next run. */
