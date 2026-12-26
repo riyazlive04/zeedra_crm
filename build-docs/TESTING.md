@@ -259,3 +259,11 @@
 - `tests/facebook-pages.test.ts` maps to AC1–AC6; AC7 = full suite, 640 passed. Typecheck and production build pass.
 - Browser check against a fake Wasi: couldn't check, not connected, nothing new, needs reconnecting, pull with progress; 3 past leads added with 0 messages and 0 tasks. Desktop and 375 px.
 - Found and fixed: a pull that finished before the first check never brought its leads in; "no response" rules would have messaged past leads later.
+
+### meta-capi (2026-12-26)
+- New `tests/meta-capi.test.ts` (19): AC1–AC10, plus past and repeat forms, paused token, throttling, and Facebook failing partway through a batch.
+- AC11: all migrations run on in-process Postgres (PGlite): the backfill is right for old, Wasi and ID-less rows, re-running is safe, and the result matches the schema. One-off check, not in the suite.
+- Regression: full suite 659 tests in 3 parallel shards, all pass; `tsc` and `next build` clean. `next lint` can't run: ESLint isn't configured in this repo.
+- Fixed on the way: `wasi-leads-cron.test.ts` mocks every scheduler step, so the new step was added to it with its deadline.
+- Running app: card renders, connect and disconnect work, a test without a form lead explains why, and neither the token nor any encrypted secret is in the page.
+- Not tested: a real send to Meta (needs the owner's dataset and token).

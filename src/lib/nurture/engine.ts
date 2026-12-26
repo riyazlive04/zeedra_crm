@@ -4,6 +4,7 @@ import { db } from "../db";
 import { sendWhatsApp } from "../whatsapp";
 import { setMarketingConsent } from "../marketing-consent";
 import { logActivity, notify } from "../activity";
+import { queueConversion } from "../meta-capi";
 import { leadTemplateVars } from "../automation/engine";
 import { templateBlockedReason } from "../wasi-templates";
 import { missingOwnValues, ownValues } from "../template-rules";
@@ -144,6 +145,7 @@ async function runFlowAction(action: FlowAction, lead: Lead, flowName: string) {
       return;
     case "SET_STAGE":
       await db.lead.update({ where: { id: lead.id }, data: { stage: action.value as Lead["stage"] } });
+      if (action.value !== lead.stage) await queueConversion(lead.organizationId, lead.id, action.value as Lead["stage"]);
       return;
     case "SET_MARKETING_CONSENT":
       if (action.value !== "OPTED_IN" && action.value !== "OPTED_OUT") throw new Error("Unknown consent value");

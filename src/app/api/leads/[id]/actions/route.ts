@@ -8,6 +8,7 @@ import { createProjectForLead } from "@/lib/services/projects";
 import { ApiError } from "@/lib/errors";
 import { logActivity, notify } from "@/lib/activity";
 import { can } from "@/lib/rbac";
+import { queueConversion } from "@/lib/meta-capi";
 
 /**
  * Lead actions in one endpoint: stage changes, assignment, notes/call logs and site pinning.
@@ -64,8 +65,10 @@ export const POST = route<{ id: string }>("leads:edit", async ({ req, session, p
           ...(body.nextFollowUpAt !== undefined ? { nextFollowUpAt: body.nextFollowUpAt } : {}),
         },
       });
-      if (reached && lead.stage === "NEW")
+      if (reached && lead.stage === "NEW") {
         await logActivity({ orgId: session.orgId, leadId: lead.id, userId: session.userId, type: "STAGE_CHANGE", title: "Stage New → Contacted" });
+        await queueConversion(session.orgId, lead.id, "CONTACTED");
+      }
       return a;
     }
     case "marketingConsent": {

@@ -1,3 +1,16 @@
+# PLAN: Meta Conversions API (lead stages back to Facebook)
+
+Status: **approved** (owner, 2026-12-26, option A). Built and tested. Doc: features/meta-capi.md.
+
+- **Goal:** each stage a Facebook/Instagram form lead reaches is reported to the tenant's Meta dataset, so ads can be optimised for good leads.
+- **Out of scope:** website pixel events; click-to-WhatsApp ads (need the ad click ID from Wasi); sending names, phones, emails or deal values.
+- **Conflict with memory:** "Zeedra holds no Meta tokens" (2026-12-21). This needs one token per tenant. Options:
+  - **A (recommended):** the tenant pastes their own dataset token; Zeedra encrypts it and sends directly. No App Review.
+  - **B:** Wasi sends the events. Keeps the rule, but Wasi must build it and pass Meta App Review for ads permissions.
+- **Build order:** migration + lead ID backfill → queue and sender → stage hooks → cron retry → Settings card and test event → tests → regression (leads, Wasi leads, nurture, cron).
+
+---
+
 # PLAN: Connected Facebook Pages and past leads (L2)
 
 Status: **approved** (owner, 2026-12-25). Built and tested; release pending (Wasi goes first). Doc: features/facebook-pages-past-leads.md.

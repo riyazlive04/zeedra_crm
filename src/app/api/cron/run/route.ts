@@ -5,12 +5,14 @@ import { runNurture } from "@/lib/nurture/engine";
 import { importAllWasiLeads } from "@/lib/services/wasi-leads";
 import { retryPendingMedia } from "@/lib/wasi-media";
 import { refreshWasiAccounts } from "@/lib/wasi";
+import { sendAllConversions } from "@/lib/meta-capi";
 import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 const LEAD_IMPORT_BUDGET_MS = 200_000;
 const ACCOUNT_CHECK_BUDGET_MS = 30_000;
+const CONVERSIONS_BUDGET_MS = 230_000;
 
 function authorized(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -36,7 +38,8 @@ async function handler(req: NextRequest) {
   const leads = await importAllWasiLeads(started + LEAD_IMPORT_BUDGET_MS);
   // W8: files whose download failed, within the same deadline; the rest wait for the next run.
   const media = await retryPendingMedia(started + LEAD_IMPORT_BUDGET_MS);
-  return NextResponse.json({ ok: true, ...summary, ...accounts, ...leads, ...media, ...nurture, ms: Date.now() - started });
+  const conversions = await sendAllConversions(started + CONVERSIONS_BUDGET_MS);
+  return NextResponse.json({ ok: true, ...conversions, ...summary, ...accounts, ...leads, ...media, ...nurture, ms: Date.now() - started });
 }
 
 export { handler as GET, handler as POST };

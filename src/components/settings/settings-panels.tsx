@@ -12,6 +12,7 @@ import { bodyVariables, isBuiltInVar } from "@/lib/template-rules";
 import { HEADER_LABEL, TemplateEditor, parseButtons, statusBadge, type Template } from "./template-editor";
 import { FacebookPages, type PagesState } from "./facebook-pages";
 import { MarketingConsentRow } from "./marketing-consent-row";
+import { MetaCapiCard } from "./meta-capi-card";
 import { Modal } from "../modal";
 import { NumberInput, Segmented, YesNo } from "../form-controls";
 import { api } from "@/lib/client";
@@ -25,6 +26,7 @@ import { humanize, templateVariables, formatINR } from "@/lib/text";
 import { useCallback, useEffect } from "react";
 import type { PlanDef } from "@/lib/billing/plans";
 import type { WhatsAppView } from "@/lib/wa-connection";
+import type { MetaCapiView } from "@/lib/meta-capi";
 import type { ConnectedPage } from "@/lib/services/wasi-pages";
 
 function useSaver() {
@@ -859,12 +861,14 @@ export function IntegrationsPanel({
   wasiConfigured,
   whatsappResult,
   facebookLeads,
+  metaCapi,
 }: {
   appUrl: string;
   apiKey: string;
   orgSlug: string;
   whatsapp: WhatsAppView;
   facebookLeads: FacebookLeadsState;
+  metaCapi: MetaCapiView;
   ai: boolean;
   googleOAuth: boolean;
   googleEmail: string | null;
@@ -893,6 +897,7 @@ export function IntegrationsPanel({
       <WhatsAppCard whatsapp={whatsapp} configured={wasiConfigured} result={whatsappResult} />
 
       <FacebookLeadsCard leads={facebookLeads} />
+      <MetaCapiCard capi={metaCapi} />
 
       <Card>
         <CardHeader title="Google Calendar" subtitle="Each salesperson connects their own calendar from their profile" icon={<CalendarDays className="h-4 w-4" />} action={status(googleOAuth, "OAuth configured", "Not configured")} />

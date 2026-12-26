@@ -47,6 +47,10 @@ model Organization {
   wasiPaidUntil        DateTime? // Wasi's paid_until; null = no trial date / offline billing
   // Facebook & Instagram lead forms (through Wasi): when the last catch-up import finished
   metaLeadsSyncedAt DateTime?
+  // Meta Conversions API (build-docs/features/meta-capi.md). The token is encrypted with lib/secret-box.
+  metaDatasetId     String?
+  metaCapiTokenEnc  String?
+  metaCapiError     String? // token | dataset: Meta refused the connection, sending is paused
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -73,6 +77,7 @@ model Organization {
   flowRuns      FlowRun[]
   broadcasts    Broadcast[]
   agreements    Agreement[]
+  conversionEvents MetaConversionEvent[]
 }
 
 enum Role {
@@ -323,6 +328,7 @@ model Lead {
   tasks        Task[]
   project      Project?
   solarDesigns SolarDesign[]
+  conversionEvents MetaConversionEvent[]
   flowRuns     FlowRun[]
 
   @@unique([organizationId, code])
@@ -581,6 +587,7 @@ model MetaLead {
   id             String   @id @default(cuid())
   organizationId String
   leadgenId      String
+  metaLeadgenId  String? // Meta's own lead id (digits); the Conversions API matches on it
   pageId         String
   formId         String?
   formName       String?
@@ -595,6 +602,31 @@ model MetaLead {
 
   @@unique([organizationId, leadgenId])
   @@index([organizationId, createdAt])
+  @@index([leadId])
+}
+
+/// One stage a Meta form lead reached, reported to the org's Meta dataset once.
+model MetaConversionEvent {
+  id             String    @id @default(cuid())
+  organizationId String
+  leadId         String
+  stage          LeadStage
+  metaLeadgenId  String
+  eventTime      DateTime
+  status         String    @default("pending") // pending | sent | failed | expired
+  attempts       Int       @default(0)
+  nextTryAt      DateTime  @default(now())
+  claim          String? // the sender that currently holds the row
+  error          String?
+  sentAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  lead         Lead         @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@unique([leadId, stage])
+  @@index([organizationId, status, nextTryAt])
+  @@index([claim])
 }
 
 model LocationPing {

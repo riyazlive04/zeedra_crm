@@ -3,6 +3,7 @@ import { whatsappView } from "@/lib/wa-connection";
 import { wasiConnectConfigured } from "@/lib/wasi";
 import { publicTemplate } from "@/lib/wasi-templates";
 import { leadPages } from "@/lib/services/wasi-leads";
+import { metaCapiView } from "@/lib/meta-capi";
 import clsx from "clsx";
 import { requirePageSession } from "@/lib/auth";
 import { db } from "@/lib/db";
@@ -63,7 +64,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           ))}
         </nav>
         <div className="min-w-0">
-          {tab === "company" && <CompanyPanel org={org} />}
+          {tab === "company" && <CompanyPanel org={{ name: org.name, phone: org.phone, email: org.email, address: org.address, gstin: org.gstin, logoUrl: org.logoUrl }} />}
           {tab === "quotation" && <QuotationPricesPanel settings={settings} />}
           {tab === "quotation-template" && (
             <QuotationTemplatePanel
@@ -73,7 +74,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
               }))}
             />
           )}
-          {tab === "agreement" && <AgreementPanel settings={settings} org={org} />}
+          {tab === "agreement" && <AgreementPanel settings={settings} org={{ name: org.name, address: org.address }} />}
           {(tab === "pricing" || tab === "qualification" || tab === "field" || tab === "schedule") && <RulesPanel key={tab} settings={settings} section={tab} />}
           {tab === "workflow" && (
             <WorkflowPanel
@@ -99,6 +100,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           {tab === "templates" && <TemplatesPanel templates={(await db.messageTemplate.findMany({ where: { organizationId: session.orgId }, omit: { headerMediaData: true }, orderBy: { name: "asc" } })).map(publicTemplate)} wasi={org.wasiStatus} />}
           {tab === "integrations" && (
             <IntegrationsPanel
+              metaCapi={await metaCapiView(org)}
               facebookLeads={{
                 connected: Boolean(org.wasiApiKeyEnc),
                 syncedAt: org.metaLeadsSyncedAt?.toISOString() ?? null,

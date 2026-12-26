@@ -15,7 +15,8 @@ export default defineConfig({
     // Throwaway SQLite database (prisma/test.db) for tests that need one; never the dev database.
     globalSetup: ["tests/global-setup.ts"],
     setupFiles: ["tests/after-setup.ts"],
-    env: { DATABASE_URL: "file:./test.db" },
+    // TEST_DB: a file name per run, so shards can run at the same time (TEST_DB=test-1.db vitest run --shard=1/3).
+    env: { DATABASE_URL: `file:./${process.env.TEST_DB ?? "test.db"}` },
     fileParallelism: false,
   },
 });

@@ -53,6 +53,7 @@
 - Open, for Wasi: is `optIn.method` required on a send; does a START reply set `opted_in` at Wasi. M1 always sends `method`.
 
 - 2026-12-23: lead-direction (owner approved). Direction is **stored** (not derived from Source) so it can be overridden, for example a WhatsApp lead we messaged first. Default OUTBOUND = COLD_CALL, EXHIBITION; CHANNEL_PARTNER is Inbound (owner decision). Changing direction later doesn't switch running flows.
+- 2026-12-26: Owner decision (features/meta-capi.md, option A): the one exception to "Zeedra holds no Meta tokens" is each tenant's own Conversions API token, encrypted, used only to send lead stages. Only the Meta lead ID, stage and time are sent. Rejected: sending through Wasi (needs Meta App Review for ads permissions). Any new code that changes `Lead.stage` without `onStageChanged` must call `queueConversion`.
 
 ## Constraints and conventions
 - Typed coordinates go through `src/lib/coords.ts` only. Plain numbers need a decimal point (else they're an address, e.g. "12, 45"); letters must be on both values or neither. Swap hints only for plain numbers (letters/links fix the order) and use India's bounding box.

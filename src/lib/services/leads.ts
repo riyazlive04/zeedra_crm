@@ -8,6 +8,7 @@ import { normalizePhone, humanize } from "../text";
 import { nextLeadCode, nextLeadCodes } from "../counter";
 import { logActivity, notify } from "../activity";
 import { fireTrigger } from "../automation/engine";
+import { queueConversion } from "../meta-capi";
 import { setMarketingConsent } from "../marketing-consent";
 import { ApiError } from "../errors";
 import { can, isScopedRole } from "../rbac";
@@ -198,6 +199,7 @@ export async function onStageChanged(lead: Lead, from: LeadStage, actorId?: stri
     type: "STAGE_CHANGE",
     title: stageTitle(from, lead.stage),
   });
+  await queueConversion(lead.organizationId, lead.id, lead.stage);
   if (!opts.quiet) await fireTrigger("STAGE_CHANGED", {
     orgId: lead.organizationId,
     leadId: lead.id,

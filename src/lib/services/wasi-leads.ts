@@ -6,6 +6,7 @@ import { ApiError } from "../errors";
 import { logActivity, notify } from "../activity";
 import { leadCreateSchema } from "../validators";
 import { createLead } from "./leads";
+import { isMetaLeadId, queueConversion } from "../meta-capi";
 import { mapMetaFields, type MappedMetaLead, type MetaFieldDatum } from "../meta-lead-fields";
 import { statusFromHttp, wasiRequest, WasiKeyError } from "../wasi";
 
@@ -84,6 +85,7 @@ export async function ingestWasiLead(orgId: string, l: WasiLead): Promise<Ingest
         data: {
           organizationId: orgId,
           leadgenId,
+          metaLeadgenId: isMetaLeadId(l.leadgen_id) ? l.leadgen_id : null,
           pageId: l.page_id ?? "", // "" when Wasi doesn't say which Page
           formId: l.form_id,
           formName: l.form_name,
@@ -158,6 +160,12 @@ async function toLead(orgId: string, claimId: string, l: WasiLead, m: MappedMeta
     body: [l.campaign_name && `Campaign: ${l.campaign_name}`, l.ad_name && `Ad: ${l.ad_name}`, answers].filter(Boolean).join("\n") || undefined,
     meta: { metaLeadgenId: l.leadgen_id, wasiLeadId: l.id },
   });
+  // Meta can only be told about this form now that the lead is linked to it. Past submissions report
+  // later stages only; a repeat form doesn't claim credit for stages the lead reached before it.
+  if (!isPast(l)) {
+    await queueConversion(orgId, created.lead.id, "NEW");
+    if (!created.duplicate) await queueConversion(orgId, created.lead.id, created.lead.stage);
+  }
   return created.duplicate ? "duplicate" : "created";
 }
 

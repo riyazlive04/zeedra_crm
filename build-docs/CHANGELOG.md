@@ -2,6 +2,12 @@
 
 _(one entry per feature commit)_
 
+## 2026-12-26 feat(meta-capi): lead stages back to Facebook
+- Settings → Integrations → "Send lead results to Facebook": connect a dataset with its own token, send a test event, see sent, waiting and refused events.
+- Every stage a Facebook/Instagram form lead reaches is reported to Meta once: lead ID, stage and time only. Retried by the scheduler.
+- Fix: the Settings page no longer sends the encrypted Wasi key and webhook secret to the browser.
+- Tests: `TEST_DB=test-1.db npx vitest run --shard=1/3` lets shards run at the same time. Migration `20261226010000_meta_capi`.
+
 ## 2026-12-25 feat(facebook-pages): connected Pages and past leads
 - Settings → Integrations shows each connected Facebook Page by name and whether it works, with "Pull past leads".
 - "Import recent leads" is now "Check for missed leads" and says so when it finds nothing.

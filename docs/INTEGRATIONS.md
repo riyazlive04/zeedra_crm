@@ -44,6 +44,13 @@ Requests use structured outputs and the server-side refusal fallback (`fallbacks
 2. In **Settings → Integrations → Facebook & Instagram leads**, click **Connect Facebook Pages**. A new tab opens straight on the Facebook step (no Wasi login). Log in to Facebook as a full admin of the Page and allow every permission Facebook asks for, then come back: the card shows the Page and whether it is connected. Click **Pull past leads** to bring in leads from the last 90 days (Meta's limit); they are added without messages or automations.
 3. New submissions arrive instantly (Wasi's `lead.received` webhook) and become leads with source Facebook or Instagram. The scheduler (section 5) and the **Check for missed leads** button catch up on anything missed. Submissions without a usable phone number are listed on the card with the reason.
 
+**Send lead results to Facebook (Meta Conversions API).** Reports each stage a Facebook or Instagram form lead reaches, so ads can be optimised for good leads. Only Meta's lead ID, the stage and the time are sent.
+1. In Meta Events Manager, open the dataset (pixel) your lead ads use and copy its ID.
+2. Go to its Settings → Conversions API → **Generate access token**. You need developer access to the business.
+3. In **Settings → Integrations → Send lead results to Facebook**, paste both and click **Connect**.
+4. Copy the code from Events Manager → Test events into **Send test event**. "Zeedra Test" should appear there. This needs at least one received form lead.
+Meta's advice for optimising on a stage: about 200 form leads a month, and a stage reached within 28 days by 1–40% of leads (Qualified or Site Visit Done usually fits solar better than Won).
+
 **API** (Zapier/Make, IndiaMART/JustDial push, your own site):
 
 ```bash
